@@ -110,12 +110,13 @@ export default function HomePage() {
       for (const id of pending) {
         if (cancelled) return;
         const [d, t] = await Promise.all([
-          window.electronAPI.getGameDailyTimeData(id).catch(() => []),
-          window.electronAPI.getGameTrendData(id).catch(() => []),
+          window.electronAPI.getGameDailyTimeData(id).catch(() => null),
+          window.electronAPI.getGameTrendData(id).catch(() => null),
         ]);
-        if (!dailyCache.has(id)) {
-          dailyCache.set(id, Array.isArray(d) ? d : []);
-          trendCache.set(id, Array.isArray(t) ? t : []);
+        // 失败（null）不要写进缓存：否则面板会把空数组当成「已有数据」，图表永远空白
+        if (!dailyCache.has(id) && Array.isArray(d) && Array.isArray(t)) {
+          dailyCache.set(id, d);
+          trendCache.set(id, t);
         }
         // 逐个来，别和用户正在做的操作抢数据库
         await new Promise((r) => window.setTimeout(r, 60));
@@ -340,8 +341,11 @@ function AllGamesPanel() {
   const [weeklyRange, setWeeklyRange] = useState<Range>('week');
   const [monthlyRange, setMonthlyRange] = useState<Range>('month');
   const [halfYearGranularity, setHalfYearGranularity] = useState<'daily' | 'monthly'>('daily');
+  // 请求序号：快速切换/连点刷新时，丢弃晚回来的旧响应
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const [today, yesterday, w, m, h, d] = await Promise.all([
         window.electronAPI.getAnalysisData('today_total_time'),
@@ -351,6 +355,8 @@ function AllGamesPanel() {
         window.electronAPI.getAnalysisData('half_year_distribution'),
         window.electronAPI.getAnalysisData('total_time_distribution'),
       ]);
+      // 旧请求晚回来时不要覆盖新数据（刷新连点 / 快速切换页面）
+      if (seq !== loadSeqRef.current) return;
       setTodaySeconds(today.data.total_time_today ?? 0);
       setYesterdaySeconds(yesterday.data.total_time_yesterday ?? 0);
       setUpdatedAt(today.updatedAt);
@@ -697,26 +703,46 @@ function SingleGamePanel({ game }: { game: Game }) {
   const [granularity, setGranularity] = useState<'daily' | 'monthly'>('daily');
   const [refreshing, setRefreshing] = useState(false);
   const [swapSeq, setSwapSeq] = useState(0);
+  // 请求序号：快速切换游戏时旧游戏的响应可能晚于新游戏回来，
+  // 直接 setState 会把新游戏的图表覆盖成旧数据
+  const loadSeqRef = useRef(0);
+  // 同一次失败只提示一次，来回切换时不要反复弹同一个 toast
+  const loadErrorNotified = useRef(false);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     // 有缓存时说明这次是回访，界面已经有内容了，不要再退回加载态把卡片藏起来
     const cached = dailyCache.has(game.id) && trendCache.has(game.id);
     if (!cached) setLoading(true);
     try {
       const [d, t] = await Promise.all([
-        window.electronAPI.getGameDailyTimeData(game.id).catch(() => []),
-        window.electronAPI.getGameTrendData(game.id).catch(() => []),
+        window.electronAPI.getGameDailyTimeData(game.id).catch(() => null),
+        window.electronAPI.getGameTrendData(game.id).catch(() => null),
       ]);
-      const nextDaily = Array.isArray(d) ? d : [];
-      const nextTrend = Array.isArray(t) ? t : [];
-      dailyCache.set(game.id, nextDaily);
-      trendCache.set(game.id, nextTrend);
-      setDaily(nextDaily);
-      setTrend(nextTrend);
+      if (seq !== loadSeqRef.current) return;
+      // 失败时保留已有缓存。原先失败统一写回 []，于是回访该游戏时图表一直是空的
+      const nextDaily = Array.isArray(d) ? d : null;
+      const nextTrend = Array.isArray(t) ? t : null;
+      if (nextDaily) {
+        dailyCache.set(game.id, nextDaily);
+        setDaily(nextDaily);
+      } else if (!dailyCache.has(game.id)) {
+        setDaily([]);
+      }
+      if (nextTrend) {
+        trendCache.set(game.id, nextTrend);
+        setTrend(nextTrend);
+      } else if (!trendCache.has(game.id)) {
+        setTrend([]);
+      }
+      if ((nextDaily === null || nextTrend === null) && !loadErrorNotified.current) {
+        loadErrorNotified.current = true;
+        toast.error('数据加载失败', '已保留上次的数据，可稍后刷新重试');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [game.id]);
+  }, [game.id, toast]);
 
   useEffect(() => {
     void load();

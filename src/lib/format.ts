@@ -18,9 +18,19 @@ export function formatDuration(seconds: number | null | undefined): string {
   return `${total} 秒`;
 }
 
-/** 秒 -> "12.3h"，用于排行榜与紧凑位置 */
+/**
+ * 秒 -> 分级人类可读文本，用于排行榜与紧凑位置。
+ * 之前固定 toFixed(1) 小时，任何 < 3 分钟的记录都会显示成 "0.0h"，
+ * 看起来像「根本没记录」；现在按秒/分钟/小时分级，保留真实粒度。
+ * 形如 "48 秒" / "47 分钟" / "12.3h"；0 与 formatDuration 一致显示 "0 分钟"。
+ * 注意：调用点都是纯展示文本，图表数值（axis/tooltip 里的数字）不经过这里。
+ */
 export function formatHours(seconds: number | null | undefined): string {
-  return `${((seconds ?? 0) / 3600).toFixed(1)}h`;
+  const total = Math.max(0, Math.round(seconds ?? 0));
+  if (total === 0) return '0 分钟';
+  if (total < 60) return `${total} 秒`;
+  if (total < 3600) return `${Math.floor(total / 60)} 分钟`;
+  return `${(total / 3600).toFixed(1)}h`;
 }
 
 /** 秒 -> "1:23:45" / "23:45" */

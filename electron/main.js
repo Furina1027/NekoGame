@@ -17,7 +17,7 @@ process.on('unhandledRejection', (reason) => {
 
 
 const { initializeDatabase, getSetting, setSetting} = require('./app/database');
-const { startGameTracking, sendRunningStatus } = require('./app/gameTracker');
+const { startGameTracking, stopGameTracking, flushActiveSessions, sendRunningStatus } = require('./app/gameTracker');
 const { isTrustedSender } = require('./app/trustedSender');
 const { persistHardwareAcceleration } = require('./app/settings/hardwareAcceleration');
 const gotTheLock = app.requestSingleInstanceLock();
@@ -125,6 +125,24 @@ let mainWindow;
 global.mainWindow = mainWindow; // 将 mainWindow 保存在全局对象中
 // let isWindowVisible = true;
 let minimizeToTraySetting = false;
+let quitting = false;
+
+/**
+ * 退出前统一收口：停掉 15 秒轮询并把进行中的会话落库。
+ * 托盘菜单原先直接 app.exit()（不发 before-quit、跳过一切清理），
+ * 关窗走 app.quit() 也没有 before-quit 监听——两种退出都会丢掉
+ * 「最后一次 tick 到退出」这段时长，崩溃时更是整段丢。
+ * 落库是异步的，所以先 preventDefault，写完（或 2 秒超时）再真正退出。
+ */
+function quitWithFlush() {
+    if (quitting) return;
+    quitting = true;
+    stopGameTracking();
+    const timeout = new Promise((resolve) => setTimeout(resolve, 2000));
+    Promise.race([flushActiveSessions().catch((err) => console.error('收尾会话失败:', err)), timeout])
+        .catch(() => {})
+        .then(() => app.quit());
+}
 
 
 function createTray() {
@@ -133,7 +151,7 @@ function createTray() {
     const contextMenu = Menu.buildFromTemplate([
         { label: '退出应用', click: () => {
             tray.destroy();  // 销毁托盘图标
-            app.exit();      // 退出应用
+            quitWithFlush(); // 先把进行中的会话落库，再退（app.exit() 会跳过一切清理）
         }}
     ]);
     tray.setToolTip('Neko Game');
@@ -187,10 +205,19 @@ function createWindow() {
         mainWindow.loadURL(INDEX_URL);
     }
 
-    // 渲染进程的报错写进应用日志，方便用户反馈问题
-    mainWindow.webContents.on('console-message', (event) => {
-        const level = event.level === 'warning' ? 'warn' : event.level;
-        console[level]?.(`[renderer] ${event.message} (${event.sourceId}:${event.lineNumber})`);
+    // 渲染进程的报错写进应用日志，方便用户反馈问题。
+    // 注意签名差异：Electron 33 是 (event, level:number, message, line, sourceId)，
+    // 更新的版本改为把详情挂在 event 上。这里两种都取——只认一种的话，
+    // 渲染进程的报错会一条都进不了日志（排查时等于没有线索）。
+    mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+        const rawLevel = typeof level === 'number' ? level : event?.level;
+        const text = typeof message === 'string' ? message : event?.message;
+        const src = typeof sourceId === 'string' ? sourceId : event?.sourceId;
+        const lineNo = typeof line === 'number' ? line : event?.lineNumber;
+        const name = typeof rawLevel === 'string'
+            ? (rawLevel === 'warning' ? 'warn' : rawLevel)
+            : ({ 0: 'log', 1: 'info', 2: 'warn', 3: 'error' }[rawLevel] ?? 'log');
+        (console[name] ?? console.log)(`[renderer] ${text} (${src}:${lineNo})`);
     });
     mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
         console.error(`[renderer] 加载失败 ${code} ${desc} ${url}`);
@@ -409,6 +436,13 @@ app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' && !tray) {
         app.quit();
     }
+});
+
+// 所有退出路径的收口点：拦截第一次 quit，落库完成后再放行
+app.on('before-quit', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    quitWithFlush();
 });
 
 app.on('activate', () => {

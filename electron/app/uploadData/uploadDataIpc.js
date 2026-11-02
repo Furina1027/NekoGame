@@ -5,7 +5,7 @@ const fs = require('fs');
 const axios = require('axios');
 const crypto = require('crypto');
 const { closeDatabases } = require('../database');
-const { stopGameTracking } = require('../gameTracker');
+const { stopGameTracking, flushActiveSessions } = require('../gameTracker');
 const { isTrustedSender } = require('../trustedSender');
 
 let dataSyncWindow = null;
@@ -152,17 +152,21 @@ async function restoreDatabasesFromRepo(repoUrl, token) {
         throw error;
     }
 
-    // 备份当前文件（restoreDatabasesFromRepo 失败时还能从备份找回）
-    for (const { localPath, fileName } of tmpFiles) {
-        if (fs.existsSync(localPath)) await backupFile(localPath, fileName);
-    }
-
     eventSafeNotify(true, '云端数据校验完成，正在重启应用以替换本地数据库...');
 
     // 给窗口一点时间把提示显示出来，再执行不可逆的替换
     setTimeout(async () => {
+        // 停 tracker → 进行中会话落库 → 关连接，然后才动文件。
+        // 备份也必须排在这一步之后：直接复制一个打开中的 SQLite 有可能拿到
+        // 撕裂的半页（回滚底牌就废了），而且替换窗口里在飞的 tick 会撞已关闭的连接
         stopGameTracking();
+        await flushActiveSessions();
         await closeDatabases();
+
+        // 备份当前文件（失败时还能从备份找回）
+        for (const { localPath, fileName } of tmpFiles) {
+            if (fs.existsSync(localPath)) await backupFile(localPath, fileName);
+        }
 
         const movedBackups = [];
         const swappedIn = [];

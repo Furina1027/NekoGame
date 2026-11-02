@@ -122,6 +122,49 @@ function initializeDatabase() {
                 console.log("Index on game_sessions (start_time) created or already exists.");
             }
         });
+
+        // 跨天会话按自然日切片的视图。
+        // 一条 23:00 → 次日 02:00 的会话原先整段算进「开始日」，于是出现
+        // 「昨天 3 小时、今天 0 分钟，可总计一直在涨」。所有「按天」的聚合
+        // （每日趋势、出勤表、今日/昨日总时长、各游戏按天分布）都改读这个视图。
+        // 进行中的会话（end_time 为 NULL）用 start_time + duration 推出实时终点，
+        // 这样正在玩的这段也能立刻计入「今日」。
+        // 视图定义必须每次启动重建：IF NOT EXISTS 会让旧版本创建的定义一直生效，
+        // 一旦以后改了切片逻辑，装了新版本的用户库里仍是旧视图——数字看着正常但是错的。
+        // 启动期这里是串行执行的（tracker 还没开始跑），DROP+CREATE 之间没有并发查询。
+        db.run(`DROP VIEW IF EXISTS session_days`, (err) => {
+            if (err) console.error("Error dropping session_days view:", err.message);
+        });
+        db.run(`
+            CREATE VIEW IF NOT EXISTS session_days AS
+            WITH RECURSIVE
+            src AS (
+                SELECT id, game_id, start_time,
+                       COALESCE(end_time, datetime(start_time, '+' || COALESCE(duration, 0) || ' seconds')) AS real_end
+                FROM game_sessions
+                WHERE start_time IS NOT NULL
+            ),
+            seg(id, game_id, day, seg_start, seg_end) AS (
+                SELECT id, game_id, DATE(start_time), start_time,
+                       MIN(real_end, datetime(DATE(start_time), '+1 day'))
+                FROM src
+                UNION ALL
+                -- 只要这一段还没到会话真正的终点就继续切下一段
+                SELECT seg.id, seg.game_id, DATE(seg.seg_end), seg.seg_end,
+                       MIN(src.real_end, datetime(DATE(seg.seg_end), '+1 day'))
+                FROM seg JOIN src ON src.id = seg.id
+                WHERE seg.seg_end < src.real_end
+            )
+            SELECT id, game_id, day,
+                   CAST(MAX(0, strftime('%s', seg_end) - strftime('%s', seg_start)) AS INTEGER) AS seconds
+            FROM seg
+        `, (err) => {
+            if (err) {
+                console.error("Error creating session_days view:", err.message);
+            } else {
+                console.log("session_days view created or already exists.");
+            }
+        });
     });
     db2.serialize(() => {
         db2.run(`
@@ -273,13 +316,14 @@ function getGameDetails(gameId, callback) {
                (SELECT CASE WHEN g.total_time > 0 THEN 
                    (SELECT COUNT(*) + 1 FROM games AS g2 WHERE g2.total_time > g.total_time)
                    ELSE '--' END) AS rank,
-               (SELECT AVG(daily.total_time) / 3600  -- 将秒数转换为小时
+               (SELECT AVG(daily.seconds) / 3600  -- 将秒数转换为小时
                 FROM (
-                    SELECT SUM(duration) AS total_time
-                    FROM game_sessions
-                    WHERE game_id = g.id 
-                    AND DATE(start_time) >= DATE('now', '-6 months')
-                    GROUP BY DATE(start_time)
+                    -- 按天切片后的日均：跨天会话不再整段压在开始日
+                    SELECT SUM(seconds) AS seconds
+                    FROM session_days
+                    WHERE game_id = g.id
+                    AND day >= strftime('%Y-%m-%d', 'now', '+8 hours', '-6 months')
+                    GROUP BY day
                 ) AS daily
                ) AS avg_daily_time  -- 平均每日游戏时长
         FROM games AS g
@@ -290,11 +334,11 @@ function getGameDetails(gameId, callback) {
 // 获取游戏时长趋势数据
 function getGameTrendData(gameId, callback) {
     db.all(`
-        SELECT DATE(start_time) AS date, SUM(duration) AS total_time
-        FROM game_sessions
+        SELECT day AS date, SUM(seconds) AS total_time
+        FROM session_days
         WHERE game_id = ?
-        GROUP BY DATE(start_time)
-        ORDER BY date DESC
+        GROUP BY day
+        ORDER BY day DESC
         LIMIT 30
     `, [gameId], (err, rows) => {
         if (err) return callback(err);
@@ -325,9 +369,30 @@ function startSession(gameId, callback) {
 
 
 
+/**
+ * 进行一次中会话的时长推进（gameTracker 每 15 秒调用一次）。
+ *
+ * 关键：这里只写 duration，绝不写 end_time。end_time IS NULL 是「会话仍在进行」
+ * 的唯一标记，tick 一旦自己写上 end_time，后续 tick 的 `WHERE end_time IS NULL`
+ * 就永久不再成立，会话时长会被冻结在第一次 tick 的水平（2.3.19 线上表现：
+ * 每条会话都只有 14~16 秒，界面上「每天都有出勤、但每天 0.0 小时」）。
+ */
+function tickSession(sessionId, callback = () => {}) {
+    const now = nowLocal();
+    db.run(`
+        UPDATE game_sessions
+        SET duration = strftime('%s', ?) - strftime('%s', start_time)
+        WHERE id = ? AND end_time IS NULL
+    `, [now, sessionId], function (err) {
+        if (err) return callback(err, 0);
+        callback(null, this.changes);
+    });
+}
+
+
 function endSession(gameId, callback) {
-    // 收尾该游戏所有「还没被 tick 推进过」的会话（游戏退出早于下一次 15 秒 tick 时）。
-    // 已经有 end_time 的会话保持最后一次 tick 的值，它对真实退出时间的偏差不超过一个周期。
+    // 收尾该游戏所有仍在进行中的会话：落最终 end_time 与 duration。
+    // 正常情况下这就是游戏退出后紧跟的那一次 tick，误差不超过一个 15 秒周期。
     const endTime = nowLocal();
     db.run(`
         UPDATE game_sessions 
@@ -340,10 +405,18 @@ function endSession(gameId, callback) {
 }
 
 
-// 应用启动时收尾上次异常退出遗留的进行中会话：没有真实结束时间可用，
-// 置为 0 时长（start_time = end_time），交给「检查与整理数据」按空记录清掉
+// 应用启动时收尾上次异常退出遗留的进行中会话。
+// 这里保留 tick 已经累计的 duration，只补一个与之一致的 end_time——
+// 之前无差别置 0（start_time = end_time）会把「上班时游戏跑着、应用被强杀」
+// 那一整段已经记录下来的时长抹掉。duration 为 NULL 的是 2.3.18 写空 start_time
+// 时期的残渣，仍按 0 秒处理，交给「检查与整理数据」的 `start_time = end_time` 清掉。
 function closeOrphanSessions() {
-    db.run(`UPDATE game_sessions SET end_time = start_time, duration = 0 WHERE end_time IS NULL`, (err) => {
+    db.run(`
+        UPDATE game_sessions
+        SET end_time = datetime(start_time, '+' || COALESCE(duration, 0) || ' seconds'),
+            duration = COALESCE(duration, 0)
+        WHERE end_time IS NULL
+    `, (err) => {
         if (err) console.error("Error closing orphan sessions:", err.message);
     });
 }
@@ -351,10 +424,10 @@ function closeOrphanSessions() {
 
 // 查询游戏时长数据
 function getGameTimeData(callback) {
-    // 与 start_time 同格式的本地时间边界，字符串比较才有效；
-    // 之前传 ISO 格式（带 T/Z），和本地格式比较在日期相同的时刻会全部判错
-    const todayStart = dayjs().tz(chinaTimezone).startOf('day').format(TIME_FORMAT);
-    const twoWeeksAgo = dayjs().tz(chinaTimezone).subtract(14, 'days').format(TIME_FORMAT);
+    // 走 session_days（按天切片）而不是直接聚合 game_sessions：
+    // 「今日」= 这一天真正玩了多久，跨零点的会话按天拆开，不再整段压在开始日
+    const today = dayjs().tz(chinaTimezone).format('YYYY-MM-DD');
+    const twoWeeksAgo = dayjs().tz(chinaTimezone).subtract(14, 'days').format('YYYY-MM-DD');
 
     db.all(`
         SELECT 
@@ -365,13 +438,13 @@ function getGameTimeData(callback) {
             g.poster_vertical,
             g.total_time,
             g.path,
-            COALESCE(SUM(CASE WHEN s.start_time >= ? THEN s.duration ELSE 0 END), 0) AS today_time,
-            COALESCE(SUM(CASE WHEN s.start_time >= ? THEN s.duration ELSE 0 END), 0) AS two_weeks_time
+            COALESCE(SUM(CASE WHEN d.day = ? THEN d.seconds ELSE 0 END), 0) AS today_time,
+            COALESCE(SUM(CASE WHEN d.day >= ? THEN d.seconds ELSE 0 END), 0) AS two_weeks_time
         FROM games g
-        LEFT JOIN game_sessions s ON g.id = s.game_id
+        LEFT JOIN session_days d ON g.id = d.game_id
         GROUP BY g.id
         ORDER BY today_time DESC
-    `, [todayStart, twoWeeksAgo], (err, rows) => {
+    `, [today, twoWeeksAgo], (err, rows) => {
         if (err) {
             console.error("Error fetching game time data:", err);
             callback(err);
@@ -415,53 +488,22 @@ function updateGame(gameData, callback) {
     });
 }
 
-//获取过去半年的每日游戏时长数据
+//获取过去半年的每日游戏时长数据（按自然日切片，跨天会话不再整段压在开始日）
 function getGameDailyTimeData(gameId, callback) {
-    const sixMonthsAgo = dayjs().tz(chinaTimezone).subtract(6, 'months').format(TIME_FORMAT);
+    const sixMonthsAgo = dayjs().tz(chinaTimezone).subtract(6, 'months').format('YYYY-MM-DD');
     db.all(`
-        SELECT start_time, SUM(duration) AS total_time
-        FROM game_sessions
-        WHERE game_id = ? AND start_time >= ?
-        GROUP BY DATE(start_time)
-        ORDER BY start_time ASC
+        SELECT day AS date, SUM(seconds) AS total_time
+        FROM session_days
+        WHERE game_id = ? AND day >= ?
+        GROUP BY day
+        ORDER BY day ASC
     `, [gameId, sixMonthsAgo], (err, rows) => {
         if (err) {
             console.error("Error fetching daily time data:", err);
             callback(err);
         } else {
-            // 使用 dayjs 将每个记录的 start_time 转换为 UTC-8 的日期
-            const transformedRows = rows.map(row => {
-                const dateInUTC8 = dayjs(row.start_time).tz('Asia/Shanghai').format('YYYY-MM-DD');
-                return {
-                    date: dateInUTC8,
-                    total_time: row.total_time
-                };
-            });
-            callback(null, transformedRows);
-        }
-    });
-}
-
-
-//计算逻辑以返回平均每日游戏时间。
-function getGameAverageDailyTimeData(gameId, callback) {
-    db.all(`
-        SELECT DATE(start_time) AS date, SUM(duration) AS total_time
-        FROM game_sessions
-        WHERE game_id = ? AND DATE(start_time) >= DATE('now', '-6 months')
-        GROUP BY DATE(start_time)
-        ORDER BY date ASC
-    `, [gameId], (err, rows) => {
-        if (err) {
-            console.error("Error fetching average daily time data:", err);
-            callback(err);
-        } else {
-            // 计算出勤日的平均每日游戏时间
-            const totalDays = rows.length;
-            const totalTime = rows.reduce((sum, row) => sum + row.total_time, 0);
-            const averageTimePerDay = totalDays > 0 ? (totalTime / totalDays) / 3600 : 0; // 转换为小时
-
-            callback(null, averageTimePerDay);
+            // day 已经是 Asia/Shanghai 的本地日期字符串，无需再转时区
+            callback(null, rows.map(row => ({ date: row.date, total_time: row.total_time })));
         }
     });
 }
@@ -493,6 +535,7 @@ module.exports = {
     closeOrphanSessions,
     addGame,
     startSession,
+    tickSession,
     endSession,
     getGameTimeData,
     getGameDetails,

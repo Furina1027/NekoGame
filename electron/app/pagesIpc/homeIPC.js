@@ -32,9 +32,13 @@ ipcMain.handle('refresh-analysis-data', async (event, type) => {
 // 获取排行榜数据
 ipcMain.handle('getLeaderboardData', async () => {
     return new Promise((resolve, reject) => {
-        db.all(`SELECT games.name, games.icon, games.poster_horizontal, MAX(game_sessions.end_time) AS end_time, SUM(game_sessions.duration) AS total_time
+        // 时长走 session_days（按天切片后求和，与每日数据同源）；
+        // 「最后运行」仍取会话的 end_time，所以两张表都要 join
+        db.all(`SELECT games.name, games.icon, games.poster_horizontal,
+                       MAX(s.end_time) AS end_time, COALESCE(SUM(d.seconds), 0) AS total_time
                 FROM games
-                LEFT JOIN game_sessions ON games.id = game_sessions.game_id
+                LEFT JOIN game_sessions s ON games.id = s.game_id
+                LEFT JOIN session_days d ON d.id = s.id
                 GROUP BY games.id
                 ORDER BY total_time DESC`,
             (err, rows) => {

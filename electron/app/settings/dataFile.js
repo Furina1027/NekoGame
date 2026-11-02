@@ -40,9 +40,12 @@ process.env.NEKO_GAME_FOLDER_PATH = getDataPath();
  * 顶层 require 会形成循环、把 database 拉到环境变量赋值之前。
  */
 async function quiesceDataWrites() {
-    const { stopGameTracking } = require('../gameTracker');
+    const { stopGameTracking, flushActiveSessions } = require('../gameTracker');
     const { closeDatabases } = require('../database');
     stopGameTracking();
+    // 先落库再关连接：进行中的会话不落库就会随旧库一起被丢掉，
+    // 而且关库之后仍在飞的 tick 回调会撞上 SQLITE_MISUSE（Database is closed）
+    await flushActiveSessions();
     await closeDatabases();
 }
 
@@ -131,11 +134,23 @@ ipcMain.handle('browse-dataFile', async () => {
             });
 
             if (choice === 0) {
-                // 用户选择直接使用
-                savePathConfig({ currentPath: newNekoGamePath, toDeletePath: null });
-                app.relaunch();
-                app.exit();
-                return { success: true, path: newNekoGamePath, message: '路径已切换，正在重启应用...' };
+                // 用户选择直接使用已有数据文件夹。
+                // 这条分支不复制文件，但同样要收口：不关旧库连接就 relaunch，
+                // 重启前的 tick 还在往旧库写，进行中的会话会随进程退出一起丢掉。
+                try {
+                    await quiesceDataWrites();
+                    savePathConfig({ currentPath: newNekoGamePath, toDeletePath: null });
+                    app.relaunch();
+                    app.exit();
+                    return { success: true, path: newNekoGamePath, message: '路径已切换，正在重启应用...' };
+                } catch (error) {
+                    console.error(`切换到已有数据文件夹失败: ${error.message}`);
+                    dialog.showErrorBox('切换数据文件夹失败', `${error.message}\n应用将重启以恢复数据访问。`);
+                    // 连接可能已被关闭，必须重启恢复数据访问
+                    app.relaunch();
+                    app.exit();
+                    return { success: false, message: `切换数据文件夹失败: ${error.message}` };
+                }
             }
         }
 

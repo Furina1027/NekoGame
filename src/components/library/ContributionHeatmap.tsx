@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
+import { formatHours } from '@/lib/format';
 
 const WEEKDAYS = ['一', '', '三', '', '五', '', '日'];
 const MONTH_LABELS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
@@ -16,11 +17,15 @@ const LEVEL_CLASSES = [
   'bg-primary',
 ];
 
-function levelOf(hours: number): number {
-  if (hours <= 0) return 0;
-  if (hours < 1) return 1;
-  if (hours < 2) return 2;
-  if (hours < 4) return 3;
+/**
+ * 按「实际时长」分档，而不是按小时。
+ * 先前 hours<1 一律算 level1，15 秒和 59 分钟同色，等于把短会话的差别抹平了。
+ */
+function levelOf(seconds: number): number {
+  if (seconds <= 0) return 0;
+  if (seconds < 10 * 60) return 1;
+  if (seconds < 30 * 60) return 2;
+  if (seconds < 90 * 60) return 3;
   return 4;
 }
 
@@ -34,21 +39,24 @@ export function ContributionHeatmap({
   // 提示统一交给 Radix Tooltip：之前每个格子还挂了一套自绘浮层，
   // 悬停时同屏出现两个内容相同的提示，且每次 hover 都让整张热力图重渲染
   const { columns, monthMarkers } = useMemo(() => {
-    const byDate = new Map(data.map((d) => [d.date, d.total_time / 3600]));
-    // 对齐到本周日结束，逐列（周）填充
-    const end = dayjs().endOf('week');
-    const start = end.subtract(weeks * 7 - 1, 'day').startOf('day');
-    const cols: { date: string; hours: number | null }[][] = [];
+    const byDate = new Map(data.map((d) => [d.date, d.total_time]));
+    // 网格必须与左侧刻度同为「周一开头」。原先用 dayjs().endOf('week') 反推起点，
+    // 而 dayjs 默认一周从周日开始，算出来的首行是周日，刻度却写着「一/三/五/日」，
+    // 整张出勤表的星期整体错位一天
+    const today = dayjs();
+    const thisMonday = today.subtract((today.day() + 6) % 7, 'day').startOf('day');
+    const start = thisMonday.subtract((weeks - 1) * 7, 'day');
+    const cols: { date: string; seconds: number | null }[][] = [];
     const markers: { label: string; col: number }[] = [];
     let lastMonth = -1;
 
     for (let w = 0; w < weeks; w++) {
-      const col: { date: string; hours: number | null }[] = [];
+      const col: { date: string; seconds: number | null }[] = [];
       for (let d = 0; d < 7; d++) {
         const day = start.add(w * 7 + d, 'day');
         const key = day.format('YYYY-MM-DD');
         // 今天之后留空，避免把「未来」涂成有游玩
-        col.push({ date: key, hours: day.isAfter(dayjs(), 'day') ? null : (byDate.get(key) ?? 0) });
+        col.push({ date: key, seconds: day.isAfter(today, 'day') ? null : (byDate.get(key) ?? 0) });
       }
       cols.push(col);
       const first = start.add(w * 7, 'day');
@@ -60,8 +68,20 @@ export function ContributionHeatmap({
     return { columns: cols, monthMarkers: markers };
   }, [data, weeks]);
 
-  const activeDays = data.filter((d) => d.total_time > 0).length;
-  const totalHours = data.reduce((s, d) => s + d.total_time, 0) / 3600;
+  // 文案与网格必须同窗口：data 是近 6 个月的整份数据，网格只画近 weeks 周，
+  // 原先用整份 data 算「近 26 周共 X 天出勤」，比网格里能看到的格子还多（对不上）
+  const { activeDays, totalHours } = useMemo(() => {
+    let days = 0;
+    let hours = 0;
+    for (const col of columns) {
+      for (const cell of col) {
+        if (cell.seconds === null) continue;
+        hours += cell.seconds / 3600;
+        if (cell.seconds > 0) days += 1;
+      }
+    }
+    return { activeDays: days, totalHours: hours };
+  }, [columns]);
 
   return (
     <Card>
@@ -114,18 +134,18 @@ export function ContributionHeatmap({
                         <TooltipTrigger asChild>
                           <button
                             type="button"
-                            disabled={cell.hours === null}
+                            disabled={cell.seconds === null}
                             className={cn(
                               'size-3 rounded-[3px] transition-all duration-150',
-                              cell.hours === null && 'bg-transparent',
-                              cell.hours !== null && LEVEL_CLASSES[levelOf(cell.hours)],
+                              cell.seconds === null && 'bg-transparent',
+                              cell.seconds !== null && LEVEL_CLASSES[levelOf(cell.seconds)],
                               'hover:ring-1 hover:ring-ring hover:ring-offset-1 hover:ring-offset-transparent',
                             )}
-                            aria-label={`${cell.date} ${(cell.hours ?? 0).toFixed(1)} 小时`}
+                            aria-label={`${cell.date} ${formatHours(cell.seconds ?? 0)}`}
                           />
                         </TooltipTrigger>
                         <TooltipContent side="top">
-                          {cell.date} · {(cell.hours ?? 0).toFixed(1)} 小时
+                          {cell.date} · {formatHours(cell.seconds ?? 0)}
                         </TooltipContent>
                       </Tooltip>
                     ))}

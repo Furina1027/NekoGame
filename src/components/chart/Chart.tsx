@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Chart as ChartJS,
   ArcElement,
@@ -102,59 +102,138 @@ function toConfig(next: Applied) {
  * Chart.js 的薄封装。
  * 实例只在挂载时创建一次（容器宽度为 0 时推迟到 ResizeObserver 报到尺寸再建），
  * 之后数据变化走 chart.update() 原地更新，不清空画布。
+ *
+ * 关于「图表突然变空白」：Chart.js 一旦在隐藏容器（display:none / 0 尺寸）里
+ * 初始化或被 resize 到 0x0，就会把 0 尺寸缓存下来，之后即使容器恢复尺寸也不会
+ * 自动重绘；后台窗口里 requestAnimationFrame 还会被暂停，动画停在第一帧。
+ * 所以这里三条纪律：0 尺寸绝不 resize、尺寸恢复后强制 resize + 无动画重绘、
+ * 建图失败要能被看见（而不是留一张白画布）。
  */
 export function Chart({ type, data, options, height = 260, className, ariaLabel, swapKey }: ChartProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ChartJS | null>(null);
   const appliedRef = useRef<Applied | null>(null);
+  const [failed, setFailed] = useState(false);
   const { colors } = useTheme();
 
   // 建图时需要读到最新的 props，所以用 ref 透传，避免把实例生命周期绑到数据上
   const latest = useRef<Applied>({ type, data, options, colors });
   latest.current = { type, data, options, colors };
 
+  const createChart = useCallback(() => {
+    const canvas = canvasRef.current;
+    const wrap = wrapRef.current;
+    if (!canvas || !wrap || chartRef.current) return;
+    // 在隐藏的 Tab 里挂载时容器尺寸是 0，此时建图会把 0x0 缓存下来
+    if (wrap.clientWidth === 0 || wrap.clientHeight === 0) return;
+    try {
+      chartRef.current = new ChartJS(canvas, toConfig(latest.current));
+      appliedRef.current = latest.current;
+      setFailed(false);
+    } catch (error) {
+      console.error('[chart] 创建图表失败:', error);
+      setFailed(true);
+    }
+  }, []);
+
+  // 失败重试：failed 回到 false 后 canvas 会重新挂上，这里补建一次
+  useEffect(() => {
+    if (!failed) createChart();
+  }, [failed, createChart]);
+
+  // 画布尺寸看门狗：建图/更新之后过一会儿检查一次，发现 Chart.js 记住了 0 尺寸
+  // （典型是在隐藏容器里初始化过）就立刻恢复尺寸并无动画重绘一次。
+  // 这是最后一道保险：不依赖 ResizeObserver / visibilitychange 是否能正常触发。
+  const healTimer = useRef<number | null>(null);
+  const scheduleHealCheck = useCallback(() => {
+    if (healTimer.current) window.clearTimeout(healTimer.current);
+    healTimer.current = window.setTimeout(() => {
+      const wrap = wrapRef.current;
+      const chart = chartRef.current;
+      if (!chart) {
+        createChart();
+        return;
+      }
+      if (!wrap || wrap.clientWidth === 0 || wrap.clientHeight === 0) return;
+      const area = chart.chartArea;
+      const blank = chart.width === 0
+        || chart.height === 0
+        || !area
+        || area.width === 0
+        || area.height === 0;
+      if (!blank) return;
+      chart.resize();
+      chart.update('none');
+    }, 800);
+  }, [createChart]);
+
   // 生命周期：创建一次 + 监听容器尺寸，卸载时销毁。
   // 用 useLayoutEffect 而不是 useEffect：后者在浏览器已经画出空白画布之后才跑，
   // 切换面板时仍会看到一闪空白；前者同步执行，首帧就带上内容。
   useLayoutEffect(() => {
-    const canvas = canvasRef.current;
     const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    let disposed = false;
+    createChart();
+    scheduleHealCheck();
+    if (!wrap) return;
 
-    const ensureChart = () => {
-      if (disposed || chartRef.current || wrap.clientWidth === 0) return;
-      const l = latest.current;
-      chartRef.current = new ChartJS(canvas, toConfig(l));
-      appliedRef.current = l;
-    };
-
-    ensureChart();
-
-    // 在隐藏的 Tab 里挂载时容器宽度是 0，Chart.js 会把 0x0 缓存下来，
-    // 切回该 Tab 也不重绘；等容器真的有尺寸了再建图。
     const observer = new ResizeObserver(() => {
-      if (disposed) return;
-      if (chartRef.current) chartRef.current.resize();
-      else ensureChart();
+      const width = wrap.clientWidth;
+      const heightPx = wrap.clientHeight;
+      // 容器被隐藏时不能 resize：Chart.js 会把画布缩成 0x0 并记住，切回来即空白
+      if (width === 0 || heightPx === 0) return;
+      const chart = chartRef.current;
+      if (!chart) {
+        createChart();
+        scheduleHealCheck();
+        return;
+      }
+      chart.resize();
     });
     observer.observe(wrap);
 
+    // 窗口从托盘/最小化恢复时 ResizeObserver 不一定触发（尺寸没变），
+    // 这里补一次：resize + 无动画重绘，保证内容一定画上，不依赖被暂停的 rAF
+    const repaint = () => {
+      if (document.visibilityState !== 'visible') return;
+      const chart = chartRef.current;
+      if (!chart) {
+        createChart();
+        return;
+      }
+      chart.resize();
+      chart.update('none');
+    };
+    document.addEventListener('visibilitychange', repaint);
+    window.addEventListener('focus', repaint);
+
     return () => {
-      disposed = true;
       observer.disconnect();
-      chartRef.current?.destroy();
+      document.removeEventListener('visibilitychange', repaint);
+      window.removeEventListener('focus', repaint);
+      if (healTimer.current) {
+        window.clearTimeout(healTimer.current);
+        healTimer.current = null;
+      }
+      try {
+        chartRef.current?.destroy();
+      } catch {
+        /* 已经销毁过 */
+      }
       chartRef.current = null;
       appliedRef.current = null;
     };
-  }, []);
+  }, [createChart, scheduleHealCheck]);
 
   // 数据同步：内容真的变了才动图表；swapKey 推进时即使数值相同也要重播一次动画
   const lastSwapKey = useRef<number | undefined>(undefined);
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart) return; // 还没建出来，上面 ensureChart 会用 latest 补上
+    if (!chart) {
+      // 还没建出来（容器曾经是 0 尺寸）：补建一次，成功后用最新数据
+      createChart();
+      return;
+    }
     const next = latest.current;
     const prev = appliedRef.current;
 
@@ -176,6 +255,9 @@ export function Chart({ type, data, options, height = 260, className, ariaLabel,
       return;
     }
 
+    // 画布尺寸曾经被压成 0（在隐藏容器里 update 过）时先恢复尺寸再画
+    if (chart.width === 0 || chart.height === 0) chart.resize();
+
     if (prev && prev.type === next.type) {
       // 同类型：原地更新。Chart.js 每次 update 都会重跑「从 0 长到实际值」，
       // 所以数值没变时也会重播——这正是刷新时想要的反馈。
@@ -184,13 +266,18 @@ export function Chart({ type, data, options, height = 260, className, ariaLabel,
       chart.update();
     } else {
       // 图表类型变了才需要重建
-      chart.destroy();
+      try {
+        chart.destroy();
+      } catch {
+        /* 已经销毁过 */
+      }
       chartRef.current = null;
-      const canvas = canvasRef.current;
-      if (canvas) chartRef.current = new ChartJS(canvas, toConfig(next));
+      appliedRef.current = null;
+      createChart();
     }
     appliedRef.current = next;
-  }, [type, data, options, colors, swapKey]);
+    scheduleHealCheck();
+  }, [type, data, options, colors, swapKey, createChart, scheduleHealCheck]);
 
   return (
     <div
@@ -200,7 +287,19 @@ export function Chart({ type, data, options, height = 260, className, ariaLabel,
       role={ariaLabel ? 'img' : undefined}
       aria-label={ariaLabel}
     >
-      <canvas ref={canvasRef} />
+      {/* 建图失败时给个明确的提示，不要留一张白画布让人以为「数据没了」；
+          点一下就把 canvas 挂回去并重试建图 */}
+      {failed ? (
+        <button
+          type="button"
+          onClick={() => setFailed(false)}
+          className="flex h-full w-full items-center justify-center text-xs text-muted-foreground hover:text-foreground"
+        >
+          图表渲染失败，点这里重试
+        </button>
+      ) : (
+        <canvas ref={canvasRef} />
+      )}
     </div>
   );
 }

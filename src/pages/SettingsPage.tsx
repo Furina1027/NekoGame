@@ -118,8 +118,11 @@ export default function SettingsPage() {
   const run = async (id: string, fn: () => Promise<unknown>, success: string) => {
     setBusy(id);
     try {
-      await fn();
-      toast.success(success);
+      const result = await fn();
+      // 主进程会把「已备份数据库：neko_game.db.bak-check-…」「整理了 N 条」这类细节
+      // 放进返回值。原先整套丢弃，用户既看不到备份文件名、也不知道整理了多少。
+      const detail = typeof result === 'string' && result.trim() ? result.trim() : undefined;
+      toast.success(success, detail);
     } catch (err) {
       toast.error('操作失败', err instanceof Error ? err.message : String(err));
     } finally {
