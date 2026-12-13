@@ -64,6 +64,39 @@ export interface GameDataInput {
   path: string;
 }
 
+/* ---------------------------------------------------------------- 游玩活跃度 */
+
+/** 活跃度区间：天数预设，或自定义起止日期（YYYY-MM-DD） */
+export type ActivityRange = number | { start: string; end: string };
+
+export interface ActivitySession {
+  id: number;
+  start_time: string;
+  end_time: string | null;
+  duration: number;
+  /** 由 start_time 截出的自然日 */
+  date: string;
+}
+
+export interface GameActivity {
+  /** 区间内每一天（含没有游玩的日子） */
+  dates: string[];
+  /** 与 dates 对应的每秒时长 */
+  values: number[];
+  /** 区间内的游玩记录（新 → 旧） */
+  sessions: ActivitySession[];
+  /** 区间总时长（秒） */
+  seconds: number;
+  /** 区间之前同样长的时间段的总时长，用于对比 */
+  previousSeconds: number;
+  longestStreak: number;
+  activeDays: number;
+  longestSession: number;
+}
+
+/** 删除游玩记录的返回值 */
+export type DeleteSessionResult = 'deleted' | 'missing' | 'active';
+
 /* ---------------------------------------------------------------- 首页统计 */
 
 export type AnalysisType =

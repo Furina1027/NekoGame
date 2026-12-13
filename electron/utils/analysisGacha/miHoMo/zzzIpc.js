@@ -1,13 +1,12 @@
 const { ipcMain, clipboard } = require('electron');
 const {fetchZzzGachaData} = require("./gachaAnalysisZzz");
+const { registerGachaRefresh } = require('../gachaRefreshIpc');
 const {db2} = require("../../../app/database");
 const db = db2;
 require('./getZZZUrl');
 
-ipcMain.handle('fetchZzzGachaData', async (event) => {
-    event.sender.send('gacha-records-status', '正在获取抽卡记录...');
-    return await fetchZzzGachaData(event);
-});
+// 同一卡池并发刷新只执行一次，进度广播给所有等待的窗口
+registerGachaRefresh('fetchZzzGachaData', 'zzz', (report) => fetchZzzGachaData(report));
 
 ipcMain.handle('get-last-zzz-uid', async () => {
     try {

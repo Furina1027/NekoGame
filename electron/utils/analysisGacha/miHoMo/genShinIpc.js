@@ -1,5 +1,6 @@
 const { ipcMain, clipboard } = require('electron');
 const {fetchGenshinGachaData} = require("./gachaAnalysisGenshin");
+const { registerGachaRefresh } = require('../gachaRefreshIpc');
 const {db2} = require("../../../app/database");
 const db = db2;
 
@@ -9,10 +10,8 @@ function queryAll(sql, params = []) {
     });
 }
 
-ipcMain.handle('fetchGenshinGachaData', async (event) => {
-    event.sender.send('gacha-records-status', '正在获取抽卡记录...');
-    return await fetchGenshinGachaData(event);
-});
+// 同一卡池并发刷新只执行一次，进度广播给所有等待的窗口
+registerGachaRefresh('fetchGenshinGachaData', 'genshin', (report) => fetchGenshinGachaData(report));
 
 ipcMain.handle('get-last-genshin-uid', async () => {
     try {

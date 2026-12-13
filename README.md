@@ -6,10 +6,7 @@
 
 ## 🙏 致谢与来源
 
-**本项目是基于 [Summer-Neko/NekoGame](https://github.com/Summer-Neko/NekoGame) 的二次开发版本，非独立原创。**
-
-- 原项目作者：**Summer-Neko** —— 感谢其开源了 Neko Game，构成本项目的全部基础功能与底层实现。
-- 原项目仓库（只读参考）：<https://github.com/Summer-Neko/NekoGame>
+> 本项目基于原项目 [Summer-Neko/NekoGame](https://github.com/Summer-Neko/NekoGame) 二次开发，在此致谢。
 
 ---
 

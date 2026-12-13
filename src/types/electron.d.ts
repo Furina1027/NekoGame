@@ -1,8 +1,11 @@
 import type {
+  ActivityRange,
   AnalysisResult,
   AnalysisType,
   BackgroundSettings,
+  DeleteSessionResult,
   Game,
+  GameActivity,
   GameDataInput,
   GameDetails,
   DailyTimePoint,
@@ -30,8 +33,12 @@ export interface ElectronAPI {
   getGameDailyTimeData(gameId: number): Promise<DailyTimePoint[]>;
   getGameTimeData(): Promise<Game[]>;
   launchGame(gamePath: string): Promise<void>;
+  getGameActivity(gameId: number, range: ActivityRange): Promise<GameActivity>;
+  deleteGameSession(gameId: number, sessionId: number): Promise<DeleteSessionResult>;
   /** 主进程每 15 秒广播一次：正在运行的游戏 id 列表 */
   onRunningStatusUpdated(cb: (games: RunningGame[]) => void): () => void;
+  /** 会话写入/删除后广播，页面可据此刷新 */
+  onGameDataUpdated(cb: () => void): () => void;
 
   /* 文件选择 */
   openFile(): Promise<string | null>;

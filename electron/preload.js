@@ -57,6 +57,9 @@ const INVOKE_CHANNELS = new Set([
   'get-common-items',
   'count-gacha-records-by-time',
   'delete-gacha-records-by-time',
+  // 游玩记录
+  'get-game-activity',
+  'delete-game-session',
 ]);
 
 const SEND_CHANNELS = new Set([
@@ -72,6 +75,7 @@ const LISTEN_CHANNELS = new Set([
   'window-maximized-changed',
   'running-status-updated',
   'background-settings',
+  'game-data-updated',
 ]);
 
 function assertAllowed(set, channel, method) {
@@ -131,7 +135,10 @@ const api = {
   getGameDailyTimeData: (gameId) => ipcRenderer.invoke('get-game-daily-time-data', gameId),
   getGameTimeData: () => ipcRenderer.invoke('get-game-time-data'),
   launchGame: (gamePath) => ipcRenderer.invoke('launch-game', gamePath),
+  getGameActivity: (gameId, range) => ipcRenderer.invoke('get-game-activity', gameId, range),
+  deleteGameSession: (gameId, sessionId) => ipcRenderer.invoke('delete-game-session', gameId, sessionId),
   onRunningStatusUpdated: (callback) => subscribe('running-status-updated', callback),
+  onGameDataUpdated: (callback) => subscribe('game-data-updated', callback),
 
   // ---- 文件选择 ----
   openFile: () => ipcRenderer.invoke('open-file'),

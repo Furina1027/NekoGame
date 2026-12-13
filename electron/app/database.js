@@ -349,6 +349,22 @@ function getGameTrendData(gameId, callback) {
 
 
 
+/**
+ * 按会话明细重算某款游戏（或全部游戏）的总时长。
+ * total_time 是派生数据，任何会话变更后都应重算，避免和 game_sessions 漂移。
+ */
+function recomputeTotal(gameId, callback = () => {}) {
+    const where = gameId == null ? '' : ' WHERE id = ?';
+    const params = gameId == null ? [] : [gameId];
+    db.run(`
+        UPDATE games SET total_time = COALESCE((
+            SELECT SUM(duration) FROM game_sessions
+            WHERE game_id = games.id AND duration > 0 AND end_time >= start_time
+        ), 0)${where}
+    `, params, (err) => callback(err));
+}
+
+
 function startSession(gameId, callback) {
     const startTime = nowLocal();
     // 进行中的会话 end_time 留空，由 gameTracker 每 15 秒推进；
@@ -377,7 +393,7 @@ function startSession(gameId, callback) {
  * 就永久不再成立，会话时长会被冻结在第一次 tick 的水平（2.3.19 线上表现：
  * 每条会话都只有 14~16 秒，界面上「每天都有出勤、但每天 0.0 小时」）。
  */
-function tickSession(sessionId, callback = () => {}) {
+function tickSession(sessionId, gameId, callback = () => {}) {
     const now = nowLocal();
     db.run(`
         UPDATE game_sessions
@@ -385,7 +401,10 @@ function tickSession(sessionId, callback = () => {}) {
         WHERE id = ? AND end_time IS NULL
     `, [now, sessionId], function (err) {
         if (err) return callback(err, 0);
-        callback(null, this.changes);
+        const changes = this.changes;
+        if (!changes) return callback(null, 0);
+        // 进行中的会话也计入总时长：duration 已实时推进，重算即可保持一致
+        recomputeTotal(gameId, (totalErr) => callback(totalErr, changes));
     });
 }
 
@@ -400,7 +419,8 @@ function endSession(gameId, callback) {
         WHERE game_id = ? AND end_time IS NULL
     `, [endTime, endTime, gameId], function (err) {
         if (err) return callback(err);
-        callback(null, this.changes);
+        const changes = this.changes;
+        recomputeTotal(gameId, (totalErr) => callback(totalErr, changes));
     });
 }
 
@@ -418,6 +438,9 @@ function closeOrphanSessions() {
         WHERE end_time IS NULL
     `, (err) => {
         if (err) console.error("Error closing orphan sessions:", err.message);
+        else recomputeTotal(null, (totalErr) => {
+            if (totalErr) console.error("Error recomputing total time:", totalErr.message);
+        });
     });
 }
 
@@ -537,6 +560,7 @@ module.exports = {
     startSession,
     tickSession,
     endSession,
+    recomputeTotal,
     getGameTimeData,
     getGameDetails,
     getGameTrendData,

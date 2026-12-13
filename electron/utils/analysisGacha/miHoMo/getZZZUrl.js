@@ -1,191 +1,104 @@
-const { ipcMain, clipboard,shell } = require('electron');
-const fs = require('fs');
-const path = require('path');
-const https = require('https');
-const url = require('url');
-const {db} = require("../../../app/database");
-const { resolveGachaLink } = require('../../mihoyo/gachaLink');
+const { ipcMain, clipboard, shell } = require('electron');
+const os = require('node:os');
+const path = require('node:path');
+const { db } = require('../../../app/database');
+const { getGachaUrlByCookie } = require('../../mihoyo/gachaLink');
+const { findGameDirectory, findCacheDirectory, findGachaUrls, readPlayerLogGachaUrl } = require('./zzzCache');
+const { selectGachaUrl } = require('./gachaRequests');
 
-// 改成从数据库中获取路径
-function queryGamePathFromDb() {
-    return new Promise((resolve, reject) => {
-        try {
-            const query = "SELECT path FROM games WHERE path LIKE '%ZenlessZoneZero.exe%'";
-            db.get(query, (err, row) => {
-                if (err) {
-                    global.Notify(false, `数据库查询失败: ${err.message}`)
-                    return reject(`数据库查询失败: ${err.message}`);
-                }
-                if (row && row.path) {
-                    const extractedPath = row.path.split('ZenlessZoneZero.exe')[0].trim();
-                    // 验证路径是否存在
-                    fs.access(extractedPath, fs.constants.F_OK, (accessErr) => {
-                        if (accessErr) {
-                            return reject(`游戏路径无效，请检查（路径: ${extractedPath}）`);
-                        }
-                        resolve(extractedPath);
-                    });
-                } else {
-                    global.Notify(false, 'ZZZ需要手动录入游戏库，\n请检查确保添加的是ZenlessZoneZero.exe');
-                    reject('绝区零需要手动录入游戏库，请检查确保添加的是ZenlessZoneZero.exe');
-                }
-            });
-        }catch (e){
-            global.Notify(false, '出现了问题\nZZZ需要手动录入游戏库\n请检查确保添加的是ZenlessZoneZero.exe');
-            console.error(`绝区零数据查询出现问题: ${e.message}`)
-            reject('绝区零需要手动录入游戏库，请检查确保添加的是ZenlessZoneZero.exe');
-        }
+const localLow = path.join(os.homedir(), 'AppData', 'LocalLow');
+
+/** 游戏库里登记的绝区零可执行文件路径 */
+function registeredGamePaths() {
+  return new Promise((resolve) => {
+    db.all("SELECT path FROM games WHERE lower(path) LIKE '%zenlesszonezero.exe'", (error, rows) => {
+      if (error) return resolve([]);
+      resolve(rows.map((row) => row.path));
     });
+  });
 }
 
-// 动态获取缓存文件夹版本
-function getLatestCacheVersion(gameDir) {
-    const webCachesPath = path.join(gameDir,'ZenlessZoneZero_Data', 'webCaches');
-    if (!fs.existsSync(webCachesPath)) {
-        throw new Error('未找到 webCaches 目录，请确认游戏是否启动过。');
-    }
-    const subdirs = fs
-        .readdirSync(webCachesPath, { withFileTypes: true })
-        .filter((dir) => dir.isDirectory())
-        .map((dir) => ({
-            name: dir.name,
-            time: fs.statSync(path.join(webCachesPath, dir.name)).mtimeMs
-        }))
-        .sort((a, b) => b.time - a.time); // 按修改时间从新到旧排序
-
-    if (subdirs.length === 0) {
-        throw new Error('webCaches 目录中未找到任何版本文件夹。');
-    }
-
-    return subdirs[0].name; // 返回最新文件夹的名称
+async function getCacheDirectory() {
+  const gameDirectory = await findGameDirectory(await registeredGamePaths(), localLow);
+  return findCacheDirectory(gameDirectory);
 }
 
-
-// 从缓存文件中提取祈愿记录链接
-function extractGachaLogUrl(cachePath) {
-    if (!fs.existsSync(cachePath)) {
-        throw new Error('缓存文件不存在，请确认游戏已经启动过。');
-    }
-    const cacheData = fs.readFileSync(cachePath, 'latin1');
-    const entries = cacheData.split('1/0/');
-    const urlRegex = /https:\/\/.+?&auth_appid=webview_gacha&.+?authkey=.+?&game_biz=nap_(?:cn|global)/;
-
-    for (let i = entries.length - 1; i >= 0; i--) {
-        const match = entries[i].match(urlRegex);
-        if (match) {
-            return match[0];
-        }
-    }
-    return null;
+/**
+ * 收集本地可用的调频链接：Player.log 里最近一次打开的页面 + 全部缓存文件。
+ * 两个来源互不依赖，任何一个失败都不影响另一个。
+ * @returns {Promise<string[]>}
+ */
+async function collectCachedUrls() {
+  const [log, cache] = await Promise.allSettled([
+    readPlayerLogGachaUrl(localLow),
+    getCacheDirectory().then(findGachaUrls),
+  ]);
+  const urls = [];
+  if (log.status === 'fulfilled' && log.value) urls.push(log.value.href);
+  if (cache.status === 'fulfilled') urls.push(...cache.value.map((url) => url.href));
+  if (urls.length) return urls;
+  throw (cache.status === 'rejected' && cache.reason) || new Error('没有可用的调频记录链接。');
 }
-
 
 // IPC 接口
 ipcMain.handle('getZZZLink', async () => {
-    return await getZZZUrl();
+  return await getZZZUrl();
 });
 
 /**
- * 取绝区零调频链接
- * 先走米游社 cookie 换 authkey，失败再从游戏缓存里抠（原来的逻辑）
+ * 取绝区零调频链接。
+ * 先走米游社 cookie 换 authkey，失败再从游戏缓存里抠；
+ * 返回的 candidates 供翻页过程中链接过期时轮换。
+ * @returns {Promise<{success:boolean, message:string, url?:string, source?:'cookie'|'cache', candidates?:string[]}>}
  */
-async function getZZZUrl(){
-    const cookieFirst = await resolveGachaLink('zzz', () => getZZZUrlFromCache(), { clipboard });
-    if (cookieFirst.success) return cookieFirst;
-    return cookieFirst;
-}
-
-// 原来的缓存抓取逻辑
-async function getZZZUrlFromCache(){
-    try {
-        const gameDir = await queryGamePathFromDb();
-        if (!gameDir) {
-            return { success: false, message: '无法获取游戏路径，绝区零暂时不支持动态获取，需要先导入游戏\n游戏名: ZenlessZoneZero.exe' };
-        }
-        const cacheVersion = getLatestCacheVersion(gameDir);  // 获取缓存文件夹版本
-        const cacheFilePath = path.join(gameDir, 'ZenlessZoneZero_Data','webCaches', cacheVersion, 'Cache', 'Cache_Data', 'data_2');
-        if (!fs.existsSync(cacheFilePath)) {
-            return { success: false, message: `未找到缓存文件夹，请确保游戏已启动并生成缓存 :${cacheFilePath}。` };
-        }
-        const wishLink = extractGachaLogUrl(cacheFilePath);
-        if (!wishLink) {
-            return { success: false, message: '未找到调频记录链接，请确保您已打开调频记录页面。' };
-        }
-        clipboard.writeText(wishLink);
-        return { success: true, message: `抽卡链接已复制到剪贴板！\n${wishLink}` };
-    } catch (error) {
-        console.error(`绝区零获取祈愿纪录失败:, ${error.message}`);
-        return { success: false, message: `绝区零获取祈愿纪录失败\n错误信息: ${error.message}` };
-    }
-}
-
-async function getZZZCacheFileInfo() {
-  const gameDir = await queryGamePathFromDb(); // 例如 D:\Games\ZZZ\
-  const cacheVersion = getLatestCacheVersion(gameDir);
-
-  const cacheFilePath = path.join(
-    gameDir,
-    'ZenlessZoneZero_Data',
-    'webCaches',
-    cacheVersion,
-    'Cache',
-    'Cache_Data',
-    'data_2'
-  );
-
-  return { gameDir, cacheVersion, cacheFilePath };
-}
-
-/**
- * 打开缓存文件所在目录并高亮 data_2
- */
-ipcMain.handle('clear-zzz-url-cache', async () => {
+async function getZZZUrl() {
+  // 1) 米游社 cookie 路线
   try {
-    const { cacheFilePath } = await getZZZCacheFileInfo();
-
-    if (fs.existsSync(cacheFilePath)) {
-      shell.showItemInFolder(cacheFilePath);
+    const cookie = await getGachaUrlByCookie('zzz', {});
+    if (cookie.success) {
+      clipboard.writeText(cookie.url);
+      const cached = await collectCachedUrls().catch(() => []);
       return {
         success: true,
-        message: `已打开并高亮缓存文件（data_2）\n${cacheFilePath}`,
-        path: cacheFilePath
+        source: 'cookie',
+        url: cookie.url,
+        candidates: [cookie.url, ...cached],
+        message: `绝区零抽卡链接已通过米游社获取，已复制到剪贴板。\n${cookie.url}`,
       };
     }
+  } catch (error) {
+    console.warn(`[mihoyo] zzz cookie 路线异常: ${error.message}`);
+  }
 
-    // 文件不存在：尽量打开 Cache_Data 目录或上级目录
-    const cacheDataDir = path.dirname(cacheFilePath); // .../Cache_Data
-    const cacheDir = path.dirname(cacheDataDir);      // .../Cache
-
-    if (fs.existsSync(cacheDataDir)) {
-      await shell.openPath(cacheDataDir);
-      return {
-        success: false,
-        message:
-          `未找到缓存文件 data_2，但已打开目录：\n${cacheDataDir}\n` +
-          `请确认：已启动游戏并打开过【调频/抽卡记录】页面后再试。`,
-        path: cacheDataDir
-      };
-    }
-
-    if (fs.existsSync(cacheDir)) {
-      await shell.openPath(cacheDir);
-      return {
-        success: false,
-        message:
-          `未找到 Cache_Data 目录，但已打开目录：\n${cacheDir}\n` +
-          `请确认：已启动游戏并打开过【调频/抽卡记录】页面后再试。`,
-        path: cacheDir
-      };
-    }
-
+  // 2) 游戏缓存兜底
+  try {
+    const candidates = await collectCachedUrls();
+    const url = await selectGachaUrl(candidates);
+    clipboard.writeText(url);
     return {
-      success: false,
-      message: `未找到缓存目录：\n${cacheDir}\n请确认游戏是否启动过。`
+      success: true,
+      source: 'cache',
+      url,
+      candidates,
+      message: `抽卡链接已从游戏缓存获取并复制到剪贴板！\n${url}`,
     };
   } catch (error) {
-    console.error('[clear-zzz-url-cache] error:', error);
+    console.error(`绝区零获取调频记录失败: ${error.message}`);
+    return { success: false, message: `绝区零获取调频记录失败\n错误信息: ${error.message}` };
+  }
+}
+
+/** 打开调频缓存目录，方便用户手动排查 */
+ipcMain.handle('clear-zzz-url-cache', async () => {
+  try {
+    const directory = await getCacheDirectory();
+    const error = await shell.openPath(directory);
+    if (error) throw new Error(error);
+    return { success: true, message: `已打开调频缓存目录\n${directory}`, path: directory };
+  } catch (error) {
+    console.error('[clear-zzz-url-cache] error:', error.message);
     return { success: false, message: `操作失败: ${error.message}` };
   }
 });
 
-module.exports = { getZZZUrl }
+module.exports = { getZZZUrl, collectCachedUrls };

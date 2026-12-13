@@ -2,6 +2,7 @@ const { spawn } = require('child_process');
 const { TextDecoder } = require('util');
 const path = require('path');
 const { startSession, endSession, tickSession, db } = require('./database');
+const { notifySessionsChanged } = require('./sessionChanges');
 const { ipcMain } = require('electron');
 
 const trackedGames = {}; // key = 游戏完整路径；value = 该游戏的追踪状态
@@ -16,7 +17,7 @@ function exeNameOf(gamePath) {
 
 // 初始化游戏列表，把数据库里的游戏登记到 `trackedGames`
 function initializeTrackedGames() {
-    db.all("SELECT id, name, path, total_time FROM games", (err, rows) => {
+    db.all("SELECT id, name, path FROM games", (err, rows) => {
         if (err) {
             console.error("Error fetching games from database:", err);
             return;
@@ -50,9 +51,6 @@ function initializeTrackedGames() {
             // 已存在的项只更新基础信息，不覆盖正在运行的 session
             if (trackedGames[key]) {
                 Object.assign(trackedGames[key], { id: row.id, name: row.name, exeName: exe, tracked });
-                if (!trackedGames[key].isRunning) {
-                    trackedGames[key].totalTime = row.total_time;
-                }
             } else {
                 trackedGames[key] = {
                     id: row.id,
@@ -61,8 +59,7 @@ function initializeTrackedGames() {
                     exeName: exe,
                     tracked,
                     isRunning: false,
-                    sessionId: null,
-                    totalTime: row.total_time
+                    sessionId: null
                 };
             }
         });
@@ -83,21 +80,6 @@ function initializeTrackedGames() {
 function forgetGame(gamePath) {
     const key = String(gamePath ?? '');
     if (trackedGames[key]) delete trackedGames[key];
-}
-
-
-// 把「距离上一次 tick 的真实秒数」累加进 games.total_time。
-// 跟着 Date.now() 走而不是写死 15：tasklist 偶尔会慢到几十秒，
-// 固定 +15 会让 total_time 和 game_sessions.duration 永久性漂移。
-function accrueTotalTime(game) {
-    const now = Date.now();
-    const increment = Math.max(0, Math.round((now - (game.lastTickAt ?? now)) / 1000));
-    game.lastTickAt = now;
-    if (increment === 0) return;
-    game.totalTime += increment;
-    db.run(`UPDATE games SET total_time = ? WHERE id = ?`, [game.totalTime, game.id], (err) => {
-        if (err) console.error("Error updating total time:", err);
-    });
 }
 
 
@@ -164,36 +146,30 @@ function detectRunningGames() {
                             }
                             console.log(`Started session for ${label}`);
                             game.sessionId = sessionId;
-                            game.lastTickAt = Date.now();
                             sendRunningStatus();
                         });
                     } else if (isRunning && game.isRunning && game.sessionId) {
                         // 只推进 duration，end_time 留空表示会话仍在进行（见 database.tickSession）。
                         // 之前这里把 end_time 一起写了，`WHERE end_time IS NULL` 从第二次 tick 起
                         // 就永不命中，会话被永久冻结在 15 秒——线上所有会话都成了 0.0 小时。
-                        tickSession(game.sessionId, (err, changes) => {
+                        tickSession(game.sessionId, game.id, (err, changes) => {
                             if (err) console.error("Error updating session duration:", err);
                             else if (changes === 0) console.warn(`会话 ${game.sessionId} 已不在进行中（可能被整理数据删除）`);
                         });
 
-                        // total_time 按真实时间差累加：tasklist 偶发变慢时
-                        // 固定 +15 会让它和 game_sessions.duration 永久漂移
-                        accrueTotalTime(game);
                         sendRunningStatus();
                     } else if (!isRunning && game.isRunning && game.sessionId) {
                         game.isRunning = false;
-                        // 收尾前先补上「最后一次 tick → 真实退出」这段：total_time 只在
-                        // 运行中分支累加，不补的话每段会话都系统性少记 0~15 秒，
-                        // 和 game_sessions.duration 永久差出一个量级（秒退会话更是整段漏记）
-                        accrueTotalTime(game);
 
                         // 收尾会话：绝大多数已被 tick 推进过（endSession 只补漏，
-                        // 不会覆盖已有 end_time），游戏秒退时由它补上真实的短会话
+                        // 不会覆盖已有 end_time），游戏秒退时由它补上真实的短会话。
+                        // 结束后按会话明细重算总时长，并通知页面刷新。
                         endSession(game.id, (err) => {
                             if (err) {
                                 console.error("Error ending session:", err);
                             } else {
                                 console.log(`Ended session for ${label}`);
+                                notifySessionsChanged();
                             }
                             game.sessionId = null;
                             sendRunningStatus();
@@ -253,11 +229,12 @@ function stopGameTracking() {
  */
 function flushActiveSessions() {
     const pending = [];
+    let flushed = false;
     Object.keys(trackedGames).forEach(key => {
         const game = trackedGames[key];
         if (!game.isRunning || !game.sessionId) return;
         game.isRunning = false;
-        accrueTotalTime(game);
+        flushed = true;
         const label = `${game.name}(${game.exeName})`;
         pending.push(new Promise((resolve) => {
             endSession(game.id, (err) => {
@@ -269,7 +246,14 @@ function flushActiveSessions() {
         }));
     });
     sendRunningStatus();
-    return Promise.all(pending);
+    return Promise.all(pending).then(() => {
+        if (flushed) notifySessionsChanged();
+    });
+}
+
+/** 这条会话是否仍在计时（用于拒绝删除进行中的记录） */
+function isActiveSession(sessionId) {
+    return Object.values(trackedGames).some(game => game.isRunning && game.sessionId === sessionId);
 }
 
 module.exports = {
@@ -278,5 +262,6 @@ module.exports = {
     flushActiveSessions,
     forgetGame,
     initializeTrackedGames,
+    isActiveSession,
     sendRunningStatus
 };

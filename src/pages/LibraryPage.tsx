@@ -22,7 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { PageHeader, StatCard, EmptyState } from '@/components/common/Primitives';
 import { ChartCard } from '@/components/chart/ChartCard';
 import { Chart } from '@/components/chart/Chart';
-import { ContributionHeatmap } from '@/components/library/ContributionHeatmap';
+import { ActivityPanel } from '@/components/library/ActivityPanel';
 import { GameFormDialog } from '@/components/library/GameFormDialog';
 import { useTheme } from '@/hooks/useTheme';
 import { useToast } from '@/hooks/useToast';
@@ -41,6 +41,10 @@ export default function LibraryPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<GameDataInput | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** 会话写入/删除后自增，驱动详情与列表重新加载 */
+  const [reloadToken, setReloadToken] = useState(0);
+
+  useEffect(() => window.electronAPI.onGameDataUpdated(() => setReloadToken((token) => token + 1)), []);
 
   const loadGames = useCallback(async () => {
     setLoading(true);
@@ -57,7 +61,7 @@ export default function LibraryPage() {
 
   useEffect(() => {
     void loadGames();
-  }, [loadGames]);
+  }, [loadGames, reloadToken]);
 
   useEffect(() => {
     if (selectedId == null) {
@@ -83,7 +87,7 @@ export default function LibraryPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, toast]);
+  }, [selectedId, toast, reloadToken]);
 
   const submitGame = useCallback(
     async (data: GameDataInput) => {
@@ -159,6 +163,7 @@ export default function LibraryPage() {
 
           {details ? (
             <GameDetail
+              gameId={selectedId!}
               details={details}
               daily={daily}
               trend={trend}
@@ -260,12 +265,14 @@ function GameCard({
 /* ------------------------------------------------------------------ 详情 */
 
 function GameDetail({
+  gameId,
   details,
   daily,
   trend,
   onEdit,
   onDelete,
 }: {
+  gameId: number;
   details: GameDetails;
   daily: DailyTimePoint[];
   trend: { date: string; total_time: number }[];
@@ -359,7 +366,7 @@ function GameDetail({
         </CardContent>
       </Card>
 
-      <ContributionHeatmap data={daily} />
+      <ActivityPanel gameId={gameId} />
 
       <ChartCard
         title="出勤日时长趋势"

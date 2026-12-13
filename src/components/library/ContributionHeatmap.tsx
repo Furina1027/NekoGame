@@ -32,9 +32,12 @@ function levelOf(seconds: number): number {
 export function ContributionHeatmap({
   data,
   weeks = 26,
+  endDate,
 }: {
   data: { date: string; total_time: number }[];
   weeks?: number;
+  /** 网格的结束日期（YYYY-MM-DD），默认今天；查看历史区间时传入区间末日 */
+  endDate?: string;
 }) {
   // 提示统一交给 Radix Tooltip：之前每个格子还挂了一套自绘浮层，
   // 悬停时同屏出现两个内容相同的提示，且每次 hover 都让整张热力图重渲染
@@ -43,8 +46,8 @@ export function ContributionHeatmap({
     // 网格必须与左侧刻度同为「周一开头」。原先用 dayjs().endOf('week') 反推起点，
     // 而 dayjs 默认一周从周日开始，算出来的首行是周日，刻度却写着「一/三/五/日」，
     // 整张出勤表的星期整体错位一天
-    const today = dayjs();
-    const thisMonday = today.subtract((today.day() + 6) % 7, 'day').startOf('day');
+    const anchor = endDate ? dayjs(endDate) : dayjs();
+    const thisMonday = anchor.subtract((anchor.day() + 6) % 7, 'day').startOf('day');
     const start = thisMonday.subtract((weeks - 1) * 7, 'day');
     const cols: { date: string; seconds: number | null }[][] = [];
     const markers: { label: string; col: number }[] = [];
@@ -55,8 +58,8 @@ export function ContributionHeatmap({
       for (let d = 0; d < 7; d++) {
         const day = start.add(w * 7 + d, 'day');
         const key = day.format('YYYY-MM-DD');
-        // 今天之后留空，避免把「未来」涂成有游玩
-        col.push({ date: key, seconds: day.isAfter(today, 'day') ? null : (byDate.get(key) ?? 0) });
+        // 结束日期之后留空，避免把「未来」涂成有游玩
+        col.push({ date: key, seconds: day.isAfter(anchor, 'day') ? null : (byDate.get(key) ?? 0) });
       }
       cols.push(col);
       const first = start.add(w * 7, 'day');
@@ -66,7 +69,7 @@ export function ContributionHeatmap({
       }
     }
     return { columns: cols, monthMarkers: markers };
-  }, [data, weeks]);
+  }, [data, weeks, endDate]);
 
   // 文案与网格必须同窗口：data 是近 6 个月的整份数据，网格只画近 weeks 周，
   // 原先用整份 data 算「近 26 周共 X 天出勤」，比网格里能看到的格子还多（对不上）

@@ -1,5 +1,8 @@
 const { ipcMain, BrowserWindow, shell,app, dialog} = require('electron');
-const {getGameTrendData, getGameDetails, getGameDailyTimeData} = require("../database");
+const {db, getGameTrendData, getGameDetails, getGameDailyTimeData} = require("../database");
+const { getGameActivity } = require('./gameActivity');
+const { changeSessions, notifySessionsChanged, updateTotal } = require('../sessionChanges');
+const { isActiveSession } = require('../gameTracker');
 
 
 // 获取游戏详细信息
@@ -39,6 +42,31 @@ ipcMain.handle("get-game-daily-time-data", (event, gameId) => {
             }
         });
     });
+});
+
+
+// 游玩活跃度：预设 7/30/90/180 天，或 { start, end } 自定义区间
+ipcMain.handle('get-game-activity', (_event, gameId, period) => getGameActivity(db, gameId, period));
+
+
+// 删除单条游玩记录：进行中的会话拒绝删除，删除后重算总时长并广播
+ipcMain.handle('delete-game-session', async (_event, gameId, sessionId) => {
+    if (![gameId, sessionId].every(id => Number.isSafeInteger(id) && id > 0)) return 'missing';
+    if (isActiveSession(sessionId)) return 'active';
+    const result = await changeSessions(async ({ run }) => {
+        // 事务内再查一次：检查与删除之间游戏可能刚好启动
+        if (isActiveSession(sessionId)) return 'active';
+        const removed = await run(
+            'DELETE FROM game_sessions WHERE id = ? AND game_id = ? AND end_time IS NOT NULL',
+            [sessionId, gameId]
+        );
+        if (!removed) return 'missing';
+        await run(updateTotal + ' WHERE id = ?', [gameId]);
+        await run('DELETE FROM analysis_cache');
+        return 'deleted';
+    });
+    if (result === 'deleted') notifySessionsChanged();
+    return result;
 });
 
 

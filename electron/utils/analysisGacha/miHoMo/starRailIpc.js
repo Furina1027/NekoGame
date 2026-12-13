@@ -1,14 +1,13 @@
 const { ipcMain, clipboard } = require('electron');
 const {fetchStarRailGachaData} = require("./gachaAnalysisStarRail");
+const { registerGachaRefresh } = require('../gachaRefreshIpc');
 require("./getStarRailUrl");
 const {db2} = require("../../../app/database");
 const db = db2;
 
 
-ipcMain.handle('fetchStarRailGachaData', async (event) => {
-    event.sender.send('gacha-records-status', '正在获取抽卡记录...');
-    return await fetchStarRailGachaData(event);
-});
+// 同一卡池并发刷新只执行一次，进度广播给所有等待的窗口
+registerGachaRefresh('fetchStarRailGachaData', 'starRail', (report) => fetchStarRailGachaData(report));
 
 ipcMain.handle('get-last-starRail-uid', async () => {
     try {

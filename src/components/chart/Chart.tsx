@@ -99,6 +99,58 @@ function toConfig(next: Applied) {
 }
 
 /**
+ * Chart.js 4 的一个坑：animations 解析器会把数据集里所有对象型属性
+ * （饼图的 backgroundColor 数组、borderDash 数组等）也当成动画配置，
+ * 生成没有 type 的动画。这些值一旦变化，动画器插值时 this._fn 为 undefined
+ * 就直接抛异常；而 Chart.js 全局只有一个动画器，异常后整个应用的图表
+ * 都不再绘制（表现为刷新后饼图、时长图全部消失）。
+ *
+ * 这里在第一次拿到动画实例时给 Animation.prototype.tick 装一次保护：
+ * 无法插值的属性直接落到目标值，而不是让异常拖死全局动画器。
+ */
+let animationGuarded = false;
+
+function guardAnimations(chart: ChartJS) {
+  if (animationGuarded) return;
+  const sources: unknown[] = [];
+  for (const meta of chart.getSortedVisibleDatasetMetas()) {
+    sources.push(meta.dataset, ...meta.data);
+  }
+  sources.push(...Object.values(chart.scales ?? {}), chart.tooltip);
+
+  let animation: { tick: (date: number) => void } | undefined;
+  for (const source of sources) {
+    const animations = (source as { $animations?: Record<string, { tick: (date: number) => void }> } | undefined)
+      ?.$animations;
+    animation = animations && Object.values(animations)[0];
+    if (animation) break;
+  }
+  if (!animation) return;
+
+  const proto = Object.getPrototypeOf(animation) as {
+    tick: (this: GuardedAnimation, date: number) => void;
+  };
+  const original = proto.tick;
+  proto.tick = function (this: GuardedAnimation, date: number) {
+    if (typeof this._fn !== 'function') {
+      this._target[this._prop] = this._to;
+      this._active = false;
+      return;
+    }
+    original.call(this, date);
+  };
+  animationGuarded = true;
+}
+
+interface GuardedAnimation {
+  _fn?: unknown;
+  _target: Record<string, unknown>;
+  _prop: string;
+  _to: unknown;
+  _active: boolean;
+}
+
+/**
  * Chart.js 的薄封装。
  * 实例只在挂载时创建一次（容器宽度为 0 时推迟到 ResizeObserver 报到尺寸再建），
  * 之后数据变化走 chart.update() 原地更新，不清空画布。
@@ -130,6 +182,7 @@ export function Chart({ type, data, options, height = 260, className, ariaLabel,
     try {
       chartRef.current = new ChartJS(canvas, toConfig(latest.current));
       appliedRef.current = latest.current;
+      guardAnimations(chartRef.current);
       setFailed(false);
     } catch (error) {
       console.error('[chart] 创建图表失败:', error);
@@ -264,6 +317,8 @@ export function Chart({ type, data, options, height = 260, className, ariaLabel,
       chart.data = next.data as ChartData;
       chart.options = { ...BASE_OPTIONS, ...(next.options as ChartOptions | undefined) };
       chart.update();
+      // 更新后动画实例已生成：装一次保护，防止无 type 的动画拖死全局动画器
+      guardAnimations(chart);
     } else {
       // 图表类型变了才需要重建
       try {

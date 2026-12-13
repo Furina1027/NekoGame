@@ -1,7 +1,7 @@
 const { URL, URLSearchParams } = require('url');
-const { getGacha } = require('../../mihoyo/http');
+const { readGachaPage } = require('./gachaRequests');
 
-async function fetchGachaRecords(allRecords, GACHA_TYPE_MAP, gachaUrl, event) {
+async function fetchGachaRecords(allRecords, GACHA_TYPE_MAP, gachaUrl, report = () => {}) {
 
     const size = 20;
     let totalFetched = 0;
@@ -29,29 +29,20 @@ async function fetchGachaRecords(allRecords, GACHA_TYPE_MAP, gachaUrl, event) {
 
                 const urlWithParams = `${parsedUrl.origin}${endpointPath}?${queryParams.toString()}`;
 
-                // 走带 15s 超时的封装：全局 axios 默认无超时，接口挂起会卡死整个刷新
-                const data = await getGacha(urlWithParams);
+                // 串行 + 限速 + 限流退避都在 gachaRequests 里统一处理
+                const data = await readGachaPage(urlWithParams);
 
                 console.log(`获取 ${gachaName} 第 ${page} 页数据...`);
-                event.sender.send('gacha-records-status', `获取 ${gachaName} 第 ${page} 页数据...`);
-
-                // 1. 处理接口报错
-                if (data.retcode !== 0) {
-                    console.error(`获取 ${gachaName} 第 ${page} 页数据失败: ${data.message || '未知错误'}`);
-                    retries++;
-                    if (retries >= 3) break;
-                    await new Promise(resolve => setTimeout(resolve, 300));
-                    continue;
-                }
+                report(`获取 ${gachaName} 第 ${page} 页数据...`);
 
                 // 遇到空数据才判定为全部获取完毕！
-                if (!data.data || !data.data.list || data.data.list.length === 0) {
+                if (!data.list.length) {
                     console.log(`${gachaName} 数据已全部获取完毕。`);
                     break; // 数据抽干了，直接跳出 while，开始获取下一个卡池
                 }
 
-                // 3. 正常拼接数据
-                const fetchedRecords = data.data.list;
+                // 正常拼接数据
+                const fetchedRecords = data.list;
                 allRecords[gachaType] = allRecords[gachaType].concat(fetchedRecords);
                 totalFetched += fetchedRecords.length;
 
@@ -60,16 +51,14 @@ async function fetchGachaRecords(allRecords, GACHA_TYPE_MAP, gachaUrl, event) {
 
                 // 重置重试次数
                 retries = 0;
-
-                // 准备翻到下一页
-                await new Promise(resolve => setTimeout(resolve, 300));
                 page++;
 
             } catch (err) {
-                console.error(`请求 ${gachaName} 第 ${page} 页失败:`, err);
+                // 链接过期 / 被限流交给上层：换链接或提示稍后再试
+                if (err.code === 'GACHA_LINK_EXPIRED' || err.code === 'GACHA_RATE_LIMITED') throw err;
+                console.error(`请求 ${gachaName} 第 ${page} 页失败:`, err.message);
                 retries++;
                 if (retries >= 3) break;
-                await new Promise(resolve => setTimeout(resolve, 300));
             }
         }
     }

@@ -27,7 +27,7 @@ async function insertGachaLogs(logs) {
     return insertGachaRows('miliastra_gacha', normalized);
 }
 
-async function fetchMiliastraGachaData(event) {
+async function fetchMiliastraGachaData(report = () => {}) {
     // 千星奇域和原神共用 hk4e_cn，一个米游社号下可能绑了好几个原神号。
     // 优先选本地已经有数据的那一个，避免拉到没玩过千星的号（那里恒为 0 条）。
     const preferUids = await existingUids('miliastra');
@@ -38,7 +38,7 @@ async function fetchMiliastraGachaData(event) {
         return {success: false, message: ak.message};
     }
     const { authkey, uid } = ak;
-    const notify = (msg) => event.sender.send('gacha-records-status', msg);
+    const notify = report;
 
     const results = [];
     let totalInserted = 0;

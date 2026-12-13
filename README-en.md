@@ -6,10 +6,7 @@
 
 ## 🙏 Credits & Provenance
 
-**This project is a secondary development (fork) of [Summer-Neko/NekoGame](https://github.com/Summer-Neko/NekoGame), not an independent original work.**
-
-- Original author: **Summer-Neko** — thanks for open-sourcing Neko Game, which provides every core feature and the underlying implementation of this project.
-- Upstream repository (read-only reference): <https://github.com/Summer-Neko/NekoGame>
+> This project is a secondary development based on [Summer-Neko/NekoGame](https://github.com/Summer-Neko/NekoGame). Thanks to the original author.
 
 ---
 

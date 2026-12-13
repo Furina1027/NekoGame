@@ -15,6 +15,7 @@ import {
   type GachaRecord,
 } from '@/lib/gacha';
 import { RecordList } from './RecordList';
+import { OddsPanel } from './OddsPanel';
 import type { GachaGameConfig, PoolRule } from './config';
 
 interface PoolCardProps {
@@ -77,6 +78,7 @@ export function PoolCard({ config, rule, records, commonItems }: PoolCardProps) 
         <Tabs defaultValue="stats">
           <TabsList>
             <TabsTrigger value="stats">统计</TabsTrigger>
+            <TabsTrigger value="odds">预估</TabsTrigger>
             <TabsTrigger value="rating">评分</TabsTrigger>
             <TabsTrigger value="records">记录</TabsTrigger>
           </TabsList>
@@ -97,6 +99,10 @@ export function PoolCard({ config, rule, records, commonItems }: PoolCardProps) 
               <Stat label={config.statLabels.most} value={stats.mostDraws === null ? '—' : String(stats.mostDraws)} />
               <Stat label={config.statLabels.least} value={stats.leastDraws === null ? '—' : String(stats.leastDraws)} />
             </div>
+          </TabsContent>
+
+          <TabsContent value="odds">
+            <OddsPanel config={config} rule={rule} records={records} />
           </TabsContent>
 
           <TabsContent value="rating" className="flex flex-col gap-4 pt-1">
