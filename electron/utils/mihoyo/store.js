@@ -47,13 +47,34 @@ function writeRaw(obj) {
 }
 
 /**
+ * 把账号统一成 V2 字段，兼容旧版本保存的 v1 账号文件。
+ * 米游社已废弃 cookie_token / ltoken / ltuid 这一代字段。
+ * @param {object|null} raw
+ * @returns {object|null}
+ */
+function normalizeAccount(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const uid = String(raw.account_id_v2 ?? raw.account_id ?? raw.ltuid_v2 ?? raw.ltuid ?? raw.stuid ?? '');
+  return {
+    ...raw,
+    account_id_v2: uid,
+    ltuid_v2: String(raw.ltuid_v2 ?? raw.ltuid ?? uid),
+    stuid: String(raw.stuid ?? uid),
+    mid: String(raw.mid ?? ''),
+    stoken: String(raw.stoken ?? ''),
+    cookie_token_v2: String(raw.cookie_token_v2 ?? raw.cookie_token ?? ''),
+    ltoken_v2: String(raw.ltoken_v2 ?? raw.ltoken ?? ''),
+  };
+}
+
+/**
  * 读取已保存的账号
- * @returns {null|{account_id:string, mid:string, stoken:string, cookie_token:string, ltoken:string, nickname:string, updated:string, preferred:Record<string,string>}}
+ * @returns {null|{account_id_v2:string, ltuid_v2:string, stuid:string, mid:string, stoken:string, cookie_token_v2:string, ltoken_v2:string, nickname:string, updated:string, preferred:Record<string,string>}}
  */
 function getAccount() {
   if (current) return current;
   try {
-    current = readRaw();
+    current = normalizeAccount(readRaw());
   } catch (e) {
     console.error('[mihoyo/store] 读取账号失败:', e.message);
     current = null;
@@ -62,6 +83,7 @@ function getAccount() {
 }
 
 function saveAccount(acc) {
+  acc = normalizeAccount(acc);
   acc.updated = new Date().toISOString();
   acc.preferred = acc.preferred || {};
   writeRaw(acc);

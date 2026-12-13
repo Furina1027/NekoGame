@@ -2,8 +2,8 @@
  * takumi 接口：游戏角色列表 + 生成 authkey
  * 参考 TeyvatGuide src/request/takumiReq.ts
  */
-const { GAMES } = require('./constants');
-const { postTakumi, getTakumi } = require('./http');
+const { GAMES, API } = require('./constants');
+const { postTakumi, get } = require('./http');
 const { getAccount, saveAccount, getPreferredUid } = require('./store');
 
 /**
@@ -14,10 +14,16 @@ const { getAccount, saveAccount, getPreferredUid } = require('./store');
 async function getGameRoles(account) {
   const acc = account || getAccount();
   if (!acc) return { success: false, message: '未登录米游社账号' };
-  const cookie = { account_id: acc.account_id, cookie_token: acc.cookie_token };
-  if (!cookie.cookie_token) return { success: false, message: '账号缺少 cookie_token，请重新登录' };
+  // V2 凭据下角色列表只认 stoken（参考 TeyvatGuide getUserGameRolesByStoken）
+  if (!acc.stoken || !acc.mid) return { success: false, message: '登录凭据不完整，请重新登录' };
   try {
-    const resp = await getTakumi('/binding/api/getUserGameRolesByCookie', {}, { cookie });
+    // 该接口只认 K2 签名 + client_type=2（X4 非签名会返回 -10001 invalid request）
+    const resp = await get(`${API.takumiBackup}/binding/api/getUserGameRolesByStoken`, {}, {
+      cookie: { stuid: acc.stuid, stoken: acc.stoken, mid: acc.mid },
+      saltType: 'K2',
+      sign: true,
+      headers: { 'x-rpc-client_type': '2' },
+    });
     if (!resp || resp.retcode !== 0) {
       return { success: false, message: `[${resp && resp.retcode}] ${resp && resp.message}` };
     }
@@ -87,7 +93,7 @@ async function checkLogin() {
   if (!acc) return { success: false, message: '未登录' };
   const r = await getGameRoles(acc);
   if (!r.success) return { success: false, message: r.message };
-  return { success: true, account: { account_id: acc.account_id, nickname: acc.nickname, updated: acc.updated }, roles: r.roles };
+  return { success: true, account: { account_id: acc.account_id_v2, nickname: acc.nickname, updated: acc.updated }, roles: r.roles };
 }
 
 module.exports = { getGameRoles, genAuthKey, checkLogin, saveAccount };

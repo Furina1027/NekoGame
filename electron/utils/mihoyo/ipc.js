@@ -28,7 +28,7 @@ ipcMain.handle('mhy-login-poll', async (_e, ticket) => {
   if (r.success && r.status === 'Confirmed' && r.account) {
     const acc = await fillCookieToken(r.account);
     saveAccount(acc);
-    return { success: true, status: 'Confirmed', accountId: acc.account_id, nickname: acc.nickname };
+    return { success: true, status: 'Confirmed', accountId: acc.account_id_v2, nickname: acc.nickname };
   }
   return r;
 });
@@ -38,7 +38,7 @@ ipcMain.handle('mhy-account-info', async () => {
   const acc = getAccount();
   if (!acc) return { success: false, loggedIn: false, message: '未登录' };
   const r = await checkLogin();
-  if (!r.success) return { success: false, loggedIn: false, message: r.message, accountId: acc.account_id };
+  if (!r.success) return { success: false, loggedIn: false, message: r.message, accountId: acc.account_id_v2 };
   const games = {};
   for (const key of Object.keys(GAMES)) {
     const g = GAMES[key];
@@ -50,7 +50,7 @@ ipcMain.handle('mhy-account-info', async () => {
       })),
     };
   }
-  return { success: true, loggedIn: true, accountId: acc.account_id, nickname: acc.nickname, updated: acc.updated, games };
+  return { success: true, loggedIn: true, accountId: acc.account_id_v2, nickname: acc.nickname, updated: acc.updated, games };
 });
 
 /** 游戏角色列表 */

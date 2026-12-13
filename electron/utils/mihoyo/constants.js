@@ -6,24 +6,20 @@
  * - genAuthKey 与 DS 算法参考 TeyvatGuide
  */
 
-const BBS_VERSION = '2.112.0';
+const BBS_VERSION = '2.119.0';
 
 /** PC 端米游社 UA，所有 takumi 请求统一使用 */
 const UA_PC = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) miHoYoBBS/${BBS_VERSION}`;
 
 /**
- * DS salt，2.112.0 版本
+ * DS salt（对齐 TeyvatGuide 2.119.0）
  *
- * LK2 有两个社区流传值，实测**都能**通过 genAuthKey（返回 retcode=0、344 位 authkey），
- * 但签出来的 authkey 内容不同，两者对崩铁都无效：
- *  - 720eebad…  TeyvatGuide 用
- *  - AUtLYA9P…  PizzaHelper / Snap.Hutao 用（他们源码里注明 "The following salts are LK2.
- *                Intelligence provided by Snap.Hutao"）
- * 默认用 TeyvatGuide 的（原神、千星、绝区零均已实测跑通）。
+ * salt 与 x-rpc-app_version 绑定：版本号和 salt 必须成对使用。
+ * 实测同一请求用 2.112.0 的 UA 配 2.119.0 的 K2 会返回 -10001 invalid request。
  */
 const SALT = {
-  K2: '5e54bba5a8acdf5981ae2c95e528d56f',
-  LK2: '720eebad04f745764ea4413fe603f3a9',
+  K2: '24cf11fb14a84f0683e7cadf7c788ba2',
+  LK2: '8fb73233f73e200aa1f818b5705d4442',
   /** PizzaHelper / Snap.Hutao 的 LK2，作为备选 */
   LK2_HUTAO: 'AUtLYA9P6PLDXW6VC7pEBDLRarap3RsA',
   X4: 'xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs',
@@ -44,6 +40,20 @@ const API = {
 const PASSPORT_APP_ID = 'ddxf5dufpuyo';
 /** HYPContainer UA 里的启动器版本 */
 const HYPCONTAINER_VERSION = '1.3.3.182';
+
+/**
+ * Passport V2 换票（stoken -> cookie_token_v2 / ltoken_v2）
+ * 参考 TeyvatGuide src/request/passportReq.ts exchangeWebToken
+ * 旧版 getCookieAccountInfoBySToken / getLTokenBySToken 已不再返回有效凭据。
+ */
+const PASSPORT = {
+  /** 护照接口专用的 DS salt，与网页接口的 X4 不同 */
+  salt: 'JwYDpKvLj6MrMqqYU6jTKF17KNO2PXoS',
+  appId: 'bll8iq97cem8',
+  sdkVersion: '2.44.0',
+  /** src / dst token 类型 */
+  tokenType: { SToken: 1, LToken: 2, CookieToken: 4 },
+};
 
 /**
  * 游戏配置
@@ -142,6 +152,7 @@ module.exports = {
   SALT,
   API,
   PASSPORT_APP_ID,
+  PASSPORT,
   HYPCONTAINER_VERSION,
   GAMES,
   GAME_BY_BIZ,

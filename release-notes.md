@@ -1,3 +1,19 @@
+# 2.3.24 更新说明
+
+修复米游社扫码后仍显示「未登录」的问题。
+
+## 米游社登录切换到 Passport V2
+
+- 旧版换票接口（`getCookieAccountInfoBySToken` / `getLTokenBySToken`）已不再返回有效凭据，改为通行证 V2 的 `account/ma-cn-session/app/exchange`，分别换取 `cookie_token_v2` 与 `ltoken_v2`。
+- 换票使用护照专用的 DS salt 与 V2 请求头（`x-rpc-app_id`、`x-rpc-game_biz: bbs_cn`、SDK 版本 2.44.0 等）。
+- 账号凭据字段统一为 V2：`account_id_v2` / `ltuid_v2` / `cookie_token_v2` / `ltoken_v2`；旧存档在读取时自动归一化，不需要手动清理。
+
+## 对齐 TeyvatGuide 的米游社版本与签名
+
+- 米游社版本对齐到 2.119.0，`K2` / `LK2` salt 同步更新（salt 与版本号必须成对使用，混用会返回 `-10001 invalid request`）。
+- 角色列表改用 `getUserGameRolesByStoken`（`K2` 签名 + `x-rpc-client_type: 2`），不再依赖已废弃的 cookie 字段。
+- 生成 authkey 仍然只用 `stoken + mid`，原神 / 千星奇域 / 绝区零的抽卡链接获取恢复正常。
+
 # 2.3.23 更新说明
 
 本版本补齐抽卡出货预估与游玩活跃度区间，并加固抽卡链接获取、会话汇总与刷新并发。
