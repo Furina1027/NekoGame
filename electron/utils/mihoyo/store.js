@@ -17,33 +17,35 @@ const FILE = () => path.join(getStoreDir(), 'mihoyo_account.dat');
 /** 当前内存中的账号 */
 let current = null;
 
-function readRaw() {
+async function readRaw() {
   const file = FILE();
   if (!fs.existsSync(file)) return null;
-  const buf = fs.readFileSync(file);
+  const buf = await fs.promises.readFile(file);
   let text = buf.toString('utf-8');
   if (text.startsWith('ENC:')) {
-    if (!safeStorage.isEncryptionAvailable()) {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) {
       console.warn('[mihoyo/store] 加密数据但本机不支持解密');
       return null;
     }
-    text = safeStorage.decryptString(Buffer.from(text.slice(4), 'base64'));
+    // 旧版同步 API 加密的数据可直接用异步 API 解密（Electron 45 起同步 API 已弃用）
+    const { result } = await safeStorage.decryptStringAsync(Buffer.from(text.slice(4), 'base64'));
+    text = result;
   }
   return JSON.parse(text);
 }
 
-function writeRaw(obj) {
+async function writeRaw(obj) {
   const file = FILE();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const text = JSON.stringify(obj);
   let out;
-  if (safeStorage.isEncryptionAvailable()) {
-    out = 'ENC:' + safeStorage.encryptString(text).toString('base64');
+  if (await safeStorage.isAsyncEncryptionAvailable()) {
+    out = 'ENC:' + (await safeStorage.encryptStringAsync(text)).toString('base64');
   } else {
     console.warn('[mihoyo/store] safeStorage 不可用，cookie 将以明文保存');
     out = text;
   }
-  fs.writeFileSync(file, out, 'utf-8');
+  await fs.promises.writeFile(file, out, 'utf-8');
 }
 
 /**
@@ -71,10 +73,10 @@ function normalizeAccount(raw) {
  * 读取已保存的账号
  * @returns {null|{account_id_v2:string, ltuid_v2:string, stuid:string, mid:string, stoken:string, cookie_token_v2:string, ltoken_v2:string, nickname:string, updated:string, preferred:Record<string,string>}}
  */
-function getAccount() {
+async function getAccount() {
   if (current) return current;
   try {
-    current = normalizeAccount(readRaw());
+    current = normalizeAccount(await readRaw());
   } catch (e) {
     console.error('[mihoyo/store] 读取账号失败:', e.message);
     current = null;
@@ -82,11 +84,11 @@ function getAccount() {
   return current;
 }
 
-function saveAccount(acc) {
+async function saveAccount(acc) {
   acc = normalizeAccount(acc);
   acc.updated = new Date().toISOString();
   acc.preferred = acc.preferred || {};
-  writeRaw(acc);
+  await writeRaw(acc);
   current = acc;
   return acc;
 }
@@ -105,15 +107,15 @@ function clearAccount() {
  * @param {string} gameKey
  * @param {string} uid
  */
-function setPreferredUid(gameKey, uid) {
-  const acc = getAccount();
+async function setPreferredUid(gameKey, uid) {
+  const acc = await getAccount();
   if (!acc) return;
   acc.preferred[gameKey] = String(uid);
-  saveAccount(acc);
+  await saveAccount(acc);
 }
 
-function getPreferredUid(gameKey) {
-  const acc = getAccount();
+async function getPreferredUid(gameKey) {
+  const acc = await getAccount();
   return acc && acc.preferred ? acc.preferred[gameKey] : null;
 }
 

@@ -12,7 +12,7 @@ const { getAccount, saveAccount, getPreferredUid } = require('./store');
  * @returns {Promise<{success:boolean, message?:string, roles?:Array}>}
  */
 async function getGameRoles(account) {
-  const acc = account || getAccount();
+  const acc = account || await getAccount();
   if (!acc) return { success: false, message: '未登录米游社账号' };
   // V2 凭据下角色列表只认 stoken（参考 TeyvatGuide getUserGameRolesByStoken）
   if (!acc.stoken || !acc.mid) return { success: false, message: '登录凭据不完整，请重新登录' };
@@ -51,10 +51,10 @@ async function getGameRoles(account) {
 async function genAuthKey(gameKey, opts = {}) {
   const game = GAMES[gameKey];
   if (!game) return { success: false, message: `未知游戏 ${gameKey}` };
-  const acc = opts.account || getAccount();
+  const acc = opts.account || await getAccount();
   if (!acc) return { success: false, message: '未登录米游社账号' };
 
-  let uid = opts.uid || getPreferredUid(gameKey);
+  let uid = opts.uid || await getPreferredUid(gameKey);
   let region = opts.region || game.defaultRegion;
 
   if (!uid || !opts.region) {
@@ -89,7 +89,7 @@ async function genAuthKey(gameKey, opts = {}) {
  * 校验当前 cookie 是否还活着（用角色列表接口试探）
  */
 async function checkLogin() {
-  const acc = getAccount();
+  const acc = await getAccount();
   if (!acc) return { success: false, message: '未登录' };
   const r = await getGameRoles(acc);
   if (!r.success) return { success: false, message: r.message };

@@ -167,6 +167,7 @@ const api = {
   getDataFilePath: () => ipcRenderer.invoke('get-dataFile-path'),
 
   // ---- 数据同步（独立窗口） ----
+  closeDataSyncWindow: () => ipcRenderer.send('closeDataSyncWindow'),
   saveSyncSettings: (payload) => ipcRenderer.send('saveSyncSettings', payload),
   loadSyncSettings: () => ipcRenderer.invoke('load-sync-settings'),
   uploadFirstData: () => ipcRenderer.send('uploadFirstData'),

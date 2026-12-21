@@ -27,7 +27,7 @@ ipcMain.handle('mhy-login-poll', async (_e, ticket) => {
   const r = await queryQrLogin(ticket);
   if (r.success && r.status === 'Confirmed' && r.account) {
     const acc = await fillCookieToken(r.account);
-    saveAccount(acc);
+    await saveAccount(acc);
     return { success: true, status: 'Confirmed', accountId: acc.account_id_v2, nickname: acc.nickname };
   }
   return r;
@@ -35,7 +35,7 @@ ipcMain.handle('mhy-login-poll', async (_e, ticket) => {
 
 /** 当前登录状态 */
 ipcMain.handle('mhy-account-info', async () => {
-  const acc = getAccount();
+  const acc = await getAccount();
   if (!acc) return { success: false, loggedIn: false, message: '未登录' };
   const r = await checkLogin();
   if (!r.success) return { success: false, loggedIn: false, message: r.message, accountId: acc.account_id_v2 };
@@ -58,7 +58,7 @@ ipcMain.handle('mhy-game-roles', async () => await getGameRoles());
 
 /** 指定某个游戏用哪个 UID */
 ipcMain.handle('mhy-set-preferred-uid', async (_e, gameKey, uid) => {
-  setPreferredUid(gameKey, uid);
+  await setPreferredUid(gameKey, uid);
   return { success: true };
 });
 

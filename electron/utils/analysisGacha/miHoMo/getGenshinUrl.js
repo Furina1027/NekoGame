@@ -67,7 +67,8 @@ async function getGenshinWishUrl(opts = {}) {
     try {
         const cookie = await getGachaUrlByCookie(gameKey, {});
         if (cookie.success) {
-            clipboard.writeText(cookie.url);
+            // Electron 44+ 的 clipboard 写入改为异步，等写完再返回
+            await clipboard.writeText(cookie.url);
             const cached = await collectCachedUrls().catch(() => []);
             return {
                 success: true,
@@ -85,7 +86,7 @@ async function getGenshinWishUrl(opts = {}) {
     try {
         const candidates = await collectCachedUrls();
         const url = await selectGachaUrl(candidates);
-        clipboard.writeText(url);
+        await clipboard.writeText(url);
         return {
             success: true,
             source: 'cache',

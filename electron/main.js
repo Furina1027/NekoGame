@@ -206,16 +206,15 @@ function createWindow() {
     }
 
     // 渲染进程的报错写进应用日志，方便用户反馈问题。
-    // 注意签名差异：Electron 33 是 (event, level:number, message, line, sourceId)，
-    // 更新的版本改为把详情挂在 event 上。这里两种都取——只认一种的话，
-    // 渲染进程的报错会一条都进不了日志（排查时等于没有线索）。
-    mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
-        const rawLevel = typeof level === 'number' ? level : event?.level;
-        const text = typeof message === 'string' ? message : event?.message;
-        const src = typeof sourceId === 'string' ? sourceId : event?.sourceId;
-        const lineNo = typeof line === 'number' ? line : event?.lineNumber;
+    // Electron 35+ 把详情挂在事件对象上，旧的位置参数签名已弃用（45 会打印
+    // 弃用警告）；这里统一从事件对象读取，数字 level 仅作兼容兜底。
+    mainWindow.webContents.on('console-message', (event) => {
+        const rawLevel = event?.level;
+        const text = event?.message ?? '';
+        const src = event?.sourceId ?? '';
+        const lineNo = event?.lineNumber ?? '';
         const name = typeof rawLevel === 'string'
-            ? (rawLevel === 'warning' ? 'warn' : rawLevel)
+            ? ({ warning: 'warn', error: 'error', info: 'info' }[rawLevel] ?? 'log')
             : ({ 0: 'log', 1: 'info', 2: 'warn', 3: 'error' }[rawLevel] ?? 'log');
         (console[name] ?? console.log)(`[renderer] ${text} (${src}:${lineNo})`);
     });

@@ -74,11 +74,11 @@ ipcMain.on('openDataSyncWindow', () => {
 });
 
 // 监听前端发送的 'saveSyncSettings' 事件，保存同步设置
-ipcMain.on('saveSyncSettings', (event, { repoUrl, token }) => {
+ipcMain.on('saveSyncSettings', async (event, { repoUrl, token }) => {
     if (!isTrustedSender(event)) return;
     try {
         // 保存加密配置信息到文件
-        saveSyncConfigToFile(repoUrl, token);
+        await saveSyncConfigToFile(repoUrl, token);
         event.reply('syncSettingsStatus', { success: true, message: '同步设置已成功更新并已经上传数据、之后每次启动应用后会自动同步数据' });
     } catch (error) {
         console.error('保存设置失败:', error);
@@ -97,9 +97,9 @@ ipcMain.on('uploadFirstData', async (event) => {
 });
 
 // 回显已保存的同步配置：没有这条通道，用户每次打开窗口都得重新输入仓库地址和令牌
-ipcMain.handle('load-sync-settings', (event) => {
+ipcMain.handle('load-sync-settings', async (event) => {
     if (!isTrustedSender(event)) return null;
-    const config = loadSyncConfigFromFile();
+    const config = await loadSyncConfigFromFile();
     return config ? { repoUrl: config.decryptedRepoUrl, token: config.decryptedToken } : null;
 });
 
@@ -107,7 +107,7 @@ ipcMain.on('downloadLastedData', async (event, { repoUrl, token } = {}) => {
     if (!isTrustedSender(event)) return;
     try {
         // 输入留空时回退到已保存的配置
-        const saved = loadSyncConfigFromFile();
+        const saved = await loadSyncConfigFromFile();
         const effectiveRepoUrl = repoUrl || saved?.decryptedRepoUrl;
         const effectiveToken = token || saved?.decryptedToken;
         if (!effectiveRepoUrl || !effectiveToken) {
@@ -502,7 +502,7 @@ function syncRestartOnCooldown() {
 
 // 初始化上传下载
 async function initUpload({ allowRestart = true } = {}) {
-    const config = loadSyncConfigFromFile();
+    const config = await loadSyncConfigFromFile();
     if (!config) return;
 
     const { decryptedRepoUrl: repoUrl, decryptedToken: token } = config;

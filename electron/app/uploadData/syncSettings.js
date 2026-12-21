@@ -13,19 +13,21 @@ const legacyKeyFilePath = () => path.join(keyDir(), 'secret_key.neko');
  * 现在统一走 safeStorage（Windows 上是 DPAPI），密钥由系统按用户保管。
  */
 
-function encrypt(text) {
-    if (!safeStorage.isEncryptionAvailable()) {
+async function encrypt(text) {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) {
         throw new Error('系统不支持凭据加密（safeStorage 不可用），无法保存同步配置');
     }
-    return safeStorage.encryptString(text).toString('base64');
+    // Electron 45 起同步 safeStorage API 已弃用，旧数据仍可由异步 API 解密
+    return (await safeStorage.encryptStringAsync(text)).toString('base64');
 }
 
-function decrypt(base64) {
-    return safeStorage.decryptString(Buffer.from(base64, 'base64'));
+async function decrypt(base64) {
+    const { result } = await safeStorage.decryptStringAsync(Buffer.from(base64, 'base64'));
+    return result;
 }
 
-function saveSyncConfigToFile(repoUrl, token) {
-    const payload = encrypt(JSON.stringify({ repoUrl, token }));
+async function saveSyncConfigToFile(repoUrl, token) {
+    const payload = await encrypt(JSON.stringify({ repoUrl, token }));
 
     fs.mkdirSync(keyDir(), { recursive: true });
     fs.writeFileSync(configFilePath(), payload, 'utf8');
@@ -63,7 +65,7 @@ function loadLegacyConfig(configData) {
 }
 
 // 从本地读取并解密配置
-function loadSyncConfigFromFile() {
+async function loadSyncConfigFromFile() {
     const file = configFilePath();
     if (!fs.existsSync(file)) {
         console.error('同步配置文件不存在');
@@ -81,7 +83,7 @@ function loadSyncConfigFromFile() {
                 return null;
             }
             try {
-                saveSyncConfigToFile(creds.repoUrl, creds.token);
+                await saveSyncConfigToFile(creds.repoUrl, creds.token);
                 console.log('同步配置已从旧版加密迁移到 safeStorage');
             } catch (err) {
                 console.error('迁移同步配置失败（本次仍使用旧数据）:', err.message);
@@ -89,7 +91,7 @@ function loadSyncConfigFromFile() {
             return { decryptedRepoUrl: creds.repoUrl, decryptedToken: creds.token };
         }
 
-        const { repoUrl, token } = JSON.parse(decrypt(raw));
+        const { repoUrl, token } = JSON.parse(await decrypt(raw));
         return { decryptedRepoUrl: repoUrl, decryptedToken: token };
     } catch (err) {
         console.error('读取同步配置失败:', err.message);

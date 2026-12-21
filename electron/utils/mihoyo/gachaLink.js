@@ -204,7 +204,7 @@ async function resolveGachaLink(gameKey, fallback, opts = {}) {
   try {
     const r = await getGachaUrlByCookie(gameKey, opts);
     if (r.success) {
-      if (opts.clipboard) opts.clipboard.writeText(r.url);
+      if (opts.clipboard) await opts.clipboard.writeText(r.url);
       return {
         success: true,
         source: 'cookie',
