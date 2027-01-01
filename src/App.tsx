@@ -8,6 +8,7 @@ import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ToastProvider } from '@/hooks/useToast';
 import { useBackground } from '@/hooks/useBackground';
+import { useAppearance } from '@/hooks/useAppearance';
 
 const HomePage = lazy(() => import('@/pages/HomePage'));
 const LibraryPage = lazy(() => import('@/pages/LibraryPage'));
@@ -17,6 +18,9 @@ const GachaPage = lazy(() => import('@/pages/gacha/GachaPage'));
 
 export default function App() {
   const { imageUrl, settings } = useBackground();
+  // 外观变量（主题色/卡片不透明度）必须在启动时就应用：hook 是模块级单例，
+  // 若只在设置页调用，冷启动时主页会一直用默认的不透明卡片。
+  useAppearance();
 
   return (
     <TooltipProvider>
