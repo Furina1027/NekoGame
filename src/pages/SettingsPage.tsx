@@ -27,7 +27,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { PageHeader } from '@/components/common/Primitives';
-import { BACKGROUND_STYLES, useBackground } from '@/hooks/useBackground';
+import { useBackground } from '@/hooks/useBackground';
+import { APPEARANCE_PRESETS, useAppearance } from '@/hooks/useAppearance';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 
@@ -73,7 +74,8 @@ interface MhyInfo {
 
 export default function SettingsPage() {
   const toast = useToast();
-  const { settings, style, setStyle, update, restoreDefault } = useBackground();
+  const { settings, update, restoreDefault } = useBackground();
+  const { appearance, save: saveAppearance, reset: resetAppearance } = useAppearance();
 
   const [general, setGeneral] = useState<Record<string, string>>({});
   const [dataPath, setDataPath] = useState('');
@@ -171,37 +173,95 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
 
-        {/* 背景 */}
+        {/* 外观 */}
         <Card>
           <CardHeader>
-            <CardTitle>背景设置</CardTitle>
-            <CardDescription>壁纸会被模糊处理以保证前景可读性</CardDescription>
+            <CardTitle>外观</CardTitle>
+            <CardDescription>主题色作用于卡片边框、按钮高亮与聚焦环</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <Label>呈现方式</Label>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {BACKGROUND_STYLES.map((s) => (
+              <Label>主题色</Label>
+              <div className="flex flex-wrap gap-2">
+                {APPEARANCE_PRESETS.map((preset) => (
                   <button
-                    key={s.id}
+                    key={preset.value}
                     type="button"
-                    onClick={() => setStyle(s.id)}
+                    aria-pressed={appearance.color === preset.value}
+                    onClick={() => saveAppearance({ ...appearance, color: preset.value })}
                     className={cn(
-                      'rounded-lg border px-3 py-2 text-left transition-colors',
-                      style === s.id
+                      'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors',
+                      appearance.color === preset.value
                         ? 'border-primary/60 bg-primary/10'
                         : 'border-border hover:bg-accent/50',
                     )}
                   >
-                    <div className="text-sm font-medium">{s.name}</div>
-                    <div className="mt-0.5 text-[11px] text-muted-foreground">{s.desc}</div>
+                    <span
+                      className="size-4 shrink-0 rounded-full ring-1 ring-black/20"
+                      style={{ background: preset.value }}
+                    />
+                    {preset.name}
                   </button>
                 ))}
               </div>
             </div>
 
+            <div className="flex items-center gap-2">
+              <Label htmlFor="appearance-color">自定义边框色</Label>
+              <input
+                id="appearance-color"
+                type="color"
+                value={appearance.color}
+                onChange={(e) => saveAppearance({ ...appearance, color: e.target.value })}
+                className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent p-0.5"
+              />
+              <span className="font-mono text-xs text-muted-foreground">{appearance.color}</span>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between">
+                <Label htmlFor="appearance-opacity">卡片与弹窗不透明度</Label>
+                <span className="tabular-nums text-xs text-muted-foreground">
+                  {appearance.opacity}%
+                </span>
+              </div>
+              <input
+                id="appearance-opacity"
+                type="range"
+                min={40}
+                max={100}
+                step={1}
+                value={appearance.opacity}
+                onChange={(e) => saveAppearance({ ...appearance, opacity: Number(e.target.value) })}
+                aria-valuetext={`${appearance.opacity}%`}
+                className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted outline-none [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary"
+              />
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              onClick={() => {
+                resetAppearance();
+                toast.success('已恢复默认外观');
+              }}
+            >
+              <RotateCcw />
+              恢复默认外观
+            </Button>
+          </CardContent>
+        </Card>
+
+        {/* 背景 */}
+        <Card>
+          <CardHeader>
+            <CardTitle>背景设置</CardTitle>
+            <CardDescription>壁纸清晰显示，整体压暗程度由下方滑块控制</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <Label>背景图片</Label>
+              <Label>背景图片路径</Label>
               <div className="flex gap-2">
                 <Input
                   readOnly
@@ -220,14 +280,14 @@ export default function SettingsPage() {
                   }}
                 >
                   <ImageIcon />
-                  选择
+                  选择背景图片
                 </Button>
               </div>
             </div>
 
             <div className="flex flex-col gap-2">
               <div className="flex items-baseline justify-between">
-                <Label htmlFor="bg-opacity">背景遮罩强度</Label>
+                <Label htmlFor="bg-opacity">调整背景亮度</Label>
                 <span className="tabular-nums text-xs text-muted-foreground">
                   {Math.round(settings.backgroundOpacity * 100)}%
                 </span>
@@ -244,7 +304,7 @@ export default function SettingsPage() {
                 className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted outline-none [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary"
               />
               <p className="text-xs text-muted-foreground">
-                数值越大壁纸越暗。低于下限时会按下限显示，以保证文字始终可读。
+                数值越大壁纸越暗，卡片可读性由「卡片与弹窗不透明度」保证。
               </p>
             </div>
 
@@ -516,7 +576,7 @@ export default function SettingsPage() {
           <DialogHeader>
             <DialogTitle>恢复默认背景配置？</DialogTitle>
             <DialogDescription>
-              这会清空当前壁纸路径并把遮罩强度复位为 50%。这里只保存了路径本身，
+              这会清空当前壁纸路径并把背景亮度复位为 45%。这里只保存了路径本身，
               不会复制图片文件，所以撤销后需要手动重新选择图片。
             </DialogDescription>
           </DialogHeader>

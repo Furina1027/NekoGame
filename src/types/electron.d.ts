@@ -62,6 +62,8 @@ export interface ElectronAPI {
   selectBackgroundFile(): Promise<{ canceled: boolean; filePaths: string[] }>;
   restoreDefaultBackgroundSettings(): Promise<unknown>;
   onBackgroundSettings(cb: (settings: BackgroundSettings) => void): () => void;
+  getAppearance(): Promise<{ color: string; opacity: number }>;
+  setAppearance(value: { color: string; opacity: number }): Promise<{ color: string; opacity: number }>;
   onGachaRecordsStatus(cb: (status: string) => void): () => void;
   browseDataFile(): Promise<{ success: boolean; path?: string; message?: string }>;
   resetDataFile(): Promise<{ success: boolean; path?: string; message?: string }>;

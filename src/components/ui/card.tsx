@@ -6,7 +6,10 @@ function Card({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="card"
       className={cn(
+        // 悬停效果对齐上游 .setting-card:hover：背面模糊 + 边框转主题色 + 上浮
         'glass glass-sheen rounded-xl text-card-foreground shadow-lg shadow-black/10',
+        'transition-[backdrop-filter,border-color,transform,box-shadow] duration-300',
+        'hover:-translate-y-1 hover:backdrop-blur-[5px] hover:border-ring hover:shadow-xl hover:shadow-black/20',
         className,
       )}
       {...props}

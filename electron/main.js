@@ -2,6 +2,11 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, protocol, net, n
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+// 允许环境变量指定独立 userData（NEKOGAME_FORK_PROFILE）：隔离单实例锁，
+// 用于与上游版本并行运行对比；数据目录仍由 customDataPath.json 控制。
+if (process.env.NEKOGAME_FORK_PROFILE) {
+    app.setPath('userData', process.env.NEKOGAME_FORK_PROFILE);
+}
 //在调用database前设置
 require('./app/settings/dataFile');
 require("./app/console");  // 导入日志管理
@@ -376,6 +381,8 @@ require('./utils/mihoyo/ipc'); // 米游社登录 / authkey 换抽卡链接
 require('./utils/settings/checkError');
 require('./utils/settings/export/exportExcel');
 const { loadBackground } = require('./utils/settings/background');
+const { registerAppearanceIpc } = require('./utils/settings/appearance');
+registerAppearanceIpc();
 // 页面功能
 require('./app/appIPC');
 app.whenReady().then(() => {

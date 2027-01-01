@@ -17,6 +17,8 @@ const INVOKE_CHANNELS = new Set([
   'save-setting',
   'set-auto-launch',
   'open-common-items',
+  'get-appearance',
+  'set-appearance',
   // 米游社账号
   'mhy-account-info',
   'mhy-login-create-qr',
@@ -160,6 +162,8 @@ const api = {
   restoreDefaultBackgroundSettings: () =>
     ipcRenderer.invoke('restoreDefaultBackgroundSettings'),
   onBackgroundSettings: (callback) => subscribe('background-settings', callback),
+  getAppearance: () => ipcRenderer.invoke('get-appearance'),
+  setAppearance: (value) => ipcRenderer.invoke('set-appearance', value),
   // 主进程抓取抽卡记录时逐页汇报「当前卡池 / 第几页」
   onGachaRecordsStatus: (callback) => subscribe('gacha-records-status', callback),
   browseDataFile: () => ipcRenderer.invoke('browse-dataFile'),

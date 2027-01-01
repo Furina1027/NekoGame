@@ -72,16 +72,19 @@
 .dark {
   --background: oklch(0.17 0.014 275);
   --foreground: oklch(0.97 0.004 275);
-  /* 玻璃层需要压得住任意壁纸，透明度给足，实际观感靠遮罩调 */
-  --surface: oklch(0.22 0.016 275 / 0.72);
+  /* 卡片与弹窗的不透明度由设置页「卡片与弹窗不透明度」滑块驱动
+     （--surface-opacity，40%-100%，对齐上游 appearance 模块） */
+  --surface: oklch(0.22 0.016 275 / var(--surface-opacity, 0.88));
   --surface-raised: oklch(0.29 0.017 275 / 0.86);
   --surface-sunken: oklch(0.19 0.015 275 / 0.6);
   --surface-dim: 0.45;
   --card: var(--surface);
-  --popover: oklch(0.22 0.017 275 / 0.96);
+  --popover: oklch(0.22 0.017 275 / var(--surface-opacity, 0.88));
 
-  --primary: oklch(0.8 0.115 195);
-  --primary-foreground: oklch(0.2 0.03 205);
+  /* 主题色（--surface-accent）驱动强调色体系，衍生逻辑与上游一致：
+     primary/highlight-fill = accent 与暗底的 72/28 混合，ink 自动取对比墨色 */
+  --primary: var(--highlight-fill, oklch(0.8 0.115 195));
+  --primary-foreground: var(--highlight-ink, oklch(0.2 0.03 205));
   --secondary: oklch(0.32 0.016 275 / 0.7);
   --secondary-foreground: oklch(0.93 0.006 275);
   --muted: oklch(0.3 0.014 275 / 0.6);
@@ -93,9 +96,10 @@
   --success: oklch(0.75 0.16 155);
   --warning: oklch(0.82 0.15 82);
 
-  --border: oklch(1 0 0 / 0.09);
+  /* 边框与聚焦环取主题色 27% / 66% 的透明混色（上游 --surface-border 同款） */
+  --border: color-mix(in srgb, var(--surface-accent, #d5bee7) 27%, transparent);
   --input: oklch(1 0 0 / 0.11);
-  --ring: oklch(0.8 0.115 195 / 0.7);
+  --ring: color-mix(in srgb, var(--surface-accent, #d5bee7) 66%, transparent);
 
   --chart-1: oklch(0.8 0.115 195);
   --chart-2: oklch(0.78 0.12 340);
@@ -120,63 +124,8 @@
   --gacha-row-bg: oklch(0.26 0.017 275 / 0.72);
   --gacha-badge-bg: oklch(0.2 0.015 275 / 0.9);
 
-  /* 壁纸遮罩：始终压暗，不随主题变化 */
-  --scrim: radial-gradient(
-    120% 90% at 50% 0%,
-    rgb(12 12 18 / 0.35) 0%,
-    rgb(12 12 18 / 0.86) 100%
-  );
-  --bg-blur: 24px;
   --panel-bg: var(--surface);
   --sidebar-bg: var(--surface);
-  --scrim-min: 0.45;
-  /* 遮罩滑块（--dim）对壁纸的实际压暗增益，各预设单独调，
-     否则同一个滑块值在通透预设下依然会把壁纸压得很死。 */
-  --dim-gain: 0.55;
-}
-
-:root[data-bg-style='light'] {
-  /* 轻透：壁纸看得清，面板更实来保证可读性 */
-  --bg-blur: 16px;
-  --scrim:
-    radial-gradient(130% 100% at 50% 0%, rgb(12 12 18 / 0.28) 0%, rgb(12 12 18 / 0.72) 100%);
-  --scrim-min: 0.3;
-  --sidebar-bg: oklch(0.2 0.016 275 / 0.86);
-  --panel-bg: oklch(0.2 0.016 275 / 0.8);
-}
-
-:root[data-bg-style='floating'] {
-  /* 悬浮卡片：侧栏与内容区完全透明，只有卡片和浮层带背景，壁纸几乎完整露出 */
-  --bg-blur: 4px;
-  --scrim:
-    radial-gradient(150% 120% at 50% 0%, rgb(12 12 18 / 0.16) 0%, rgb(12 12 18 / 0.38) 100%);
-  --scrim-min: 0.1;
-  --dim-gain: 0.16;
-  --panel-bg: oklch(0.2 0.016 275 / 0.2);
-  --sidebar-bg: oklch(0.2 0.016 275 / 0.7);
-}
-
-/* 这个预设就是用来"看壁纸"的，所以把卡片一并压到很透。
-   文字对比度在这里是刻意牺牲的：另外三个预设随时可以切回来。 */
-html.dark[data-bg-style='floating'] {
-  --surface: oklch(0.22 0.016 275 / 0.34);
-  --surface-raised: oklch(0.29 0.017 275 / 0.5);
-  --surface-sunken: oklch(0.19 0.015 275 / 0.28);
-  --secondary: oklch(0.32 0.016 275 / 0.42);
-  --muted: oklch(0.3 0.014 275 / 0.34);
-  --gacha-row-bg: oklch(0.26 0.017 275 / 0.4);
-  --gacha-badge-bg: oklch(0.2 0.015 275 / 0.72);
-}
-
-:root[data-bg-style='solid-sidebar'] {
-  /* 实心侧栏：左边完全不透明，右侧内容区透出壁纸，层次最分明 */
-  --bg-blur: 18px;
-  --scrim:
-    radial-gradient(120% 90% at 50% 0%, rgb(12 12 18 / 0.2) 0%, rgb(12 12 18 / 0.66) 100%),
-    linear-gradient(90deg, rgb(12 12 18 / 0.1) 0%, rgb(12 12 18 / 0.5) 100%);
-  --scrim-min: 0.24;
-  --sidebar-bg: oklch(0.19 0.015 275 / 0.96);
-  --panel-bg: oklch(0.2 0.016 275 / 0.28);
 }
 
 @theme inline {
@@ -330,10 +279,11 @@ html.dark[data-bg-style='floating'] {
    ========================================================================== */
 
 @layer utilities {
-  /* Frosted panel used by every card, sidebar and modal. */
+  /* Frosted panel used by every card, sidebar and modal.
+     常驻不带 backdrop-filter（对齐上游）：半透明深底直接露出清晰壁纸，
+     悬停时才由具体组件补模糊（Card 上浮 + blur，见 card.tsx）。 */
   .glass {
     background-color: var(--surface);
-    backdrop-filter: blur(20px) saturate(150%);
     border: 1px solid var(--border);
   }
 
@@ -373,24 +323,20 @@ html.dark[data-bg-style='floating'] {
     border: 1px solid var(--border);
   }
 
-  /* 遮罩的亮度兜底全部作用在壁纸层上。
-     这里刻意不用 backdrop-filter：CSS 压缩后该属性只剩 -webkit- 前缀版本，
-     Chromium 130 不认它，滑块会完全失效（实测 meanLuma 不随 --dim 变化）。 */
+  /* 遮罩层：均匀整体压暗，alpha 由设置页「调整背景亮度」滑块直接给出
+     （App.tsx 内联指定 background，这里不设背景色） */
   .app-scrim {
-    background: var(--scrim);
+    pointer-events: none;
   }
 
-  /* 壁纸层：模糊半径随预设变化，亮度由 --dim × --dim-gain 决定，
-     --scrim-min 兜住下限，保证文字始终可读。 */
+  /* 壁纸层：原样显示，不做模糊与亮度变换（对齐上游观感） */
   .app-wallpaper {
-    filter: blur(var(--bg-blur)) saturate(0.92)
-      brightness(max(var(--scrim-min), calc(1 - var(--dim, 0.45) * var(--dim-gain, 0.55))));
+    will-change: transform;
   }
 
   /* 侧栏与内容面板：背景色由 --sidebar-bg / --panel-bg 决定，
-     透明预设下只剩一层轻微模糊，壁纸可以完整露出。 */
+     常驻不模糊，壁纸原样透出（对齐上游侧栏观感）。 */
   .panel-frost {
-    backdrop-filter: blur(20px) saturate(150%);
     border: 1px solid var(--border);
   }
 
@@ -400,12 +346,6 @@ html.dark[data-bg-style='floating'] {
      壁纸层本来就已经模糊过，少这一层几乎看不出差别。 */
   .panel-scroll {
     border: 1px solid var(--border);
-  }
-
-  /* 通透预设下标题栏是透明地压在壁纸上的，标题和窗口按钮会糊掉。
-     只给这 40px 高的条带补一层顶部渐变，比整体压暗壁纸便宜得多。 */
-  :root[data-bg-style='floating'] .app-drag {
-    background: linear-gradient(180deg, rgb(12 12 18 / 0.6) 0%, rgb(12 12 18 / 0) 100%);
   }
 
   .scrollbar-none {

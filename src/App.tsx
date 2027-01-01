@@ -21,7 +21,7 @@ export default function App() {
   return (
     <TooltipProvider>
       <ToastProvider>
-        {/* 背景分三层：底色 -> 壁纸（带模糊与遮罩强度）-> 渐变遮罩 */}
+        {/* 背景分三层：底色 -> 壁纸原样 -> 均匀遮罩（alpha 由滑块直接控制，对齐上游） */}
         <div className="fixed inset-0 -z-30 bg-background" />
         {imageUrl && (
           <div
@@ -29,7 +29,6 @@ export default function App() {
             style={
               {
                 backgroundImage: `url("${imageUrl}")`,
-                // --dim 由设置页滑块给出，--scrim-min / --dim-gain 在 CSS 里兜底
                 '--dim': settings.backgroundOpacity,
               } as React.CSSProperties
             }
@@ -40,7 +39,7 @@ export default function App() {
           style={
             {
               opacity: imageUrl ? 1 : 0,
-              background: 'var(--scrim)',
+              background: 'rgb(12 12 18 / var(--dim, 0.45))',
             } as React.CSSProperties
           }
         />
